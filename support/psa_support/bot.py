@@ -57,8 +57,17 @@ class SupportBot(discord.Client):
             return  # Must precede content access, history, persistence, and AI calls.
         question = message.content.strip()
         reference = getattr(message, 'reference', None)
-        if question == '재시도' and reference and reference.channel_id == cfg.channel_id:
-            question = self.store.retry_question(str(reference.message_id), str(message.author.id)) or question
+        retry_reference = None
+        retry_ticket = None
+        if question == '재시도':
+            retry = (self.store.retry_question(str(reference.message_id), str(message.author.id))
+                     if reference and reference.channel_id == cfg.channel_id else None)
+            if retry is None:
+                await message.reply('다시 시도할 원래 문의를 찾지 못했습니다. 실패 안내에 답장해 주세요.', mention_author=False)
+                return
+            question = retry['question']
+            retry_ticket = retry['ticket']
+            retry_reference = str(reference.message_id)
         if not question:
             if message.attachments:
                 await message.reply("증상을 글로 함께 적어 주세요. 현재는 첨부파일 내용을 자동으로 읽지 않습니다.", mention_author=False)
@@ -66,8 +75,12 @@ class SupportBot(discord.Client):
         if len(question) > 3000:
             await message.reply("증상과 재현 순서를 3,000자 이내로 적어 주세요.", mention_author=False)
             return
+        related_ticket = (retry_ticket if retry_reference is not None else
+                          self.store.ticket_for_reply(str(reference.message_id), str(message.author.id))
+                          if reference and reference.channel_id == cfg.channel_id else None)
         now = time.time()
-        result = self.store.reserve(cfg, str(message.id), str(message.author.id), question, now)
+        result = self.store.reserve(cfg, str(message.id), str(message.author.id), question, now,
+                                    origin_ticket=related_ticket)
         if result == "duplicate":
             return
         if result != "accepted":
@@ -78,14 +91,15 @@ class SupportBot(discord.Client):
             return
         try:
             async with message.channel.typing():
-                related_ticket = self.store.ticket_for_reply(str(reference.message_id), str(message.author.id)) if reference and reference.channel_id == cfg.channel_id else None
                 history = self.store.ticket_context(related_ticket,str(message.author.id)) if related_ticket else self.store.history(str(message.author.id), now)
                 decision = await asyncio.wait_for(self.advisor.answer(question, history), timeout=270)
                 labels = [f"{self.knowledge.documents[s]['path']}:{self.knowledge.documents[s]['line']}"
                           for s in decision.source_ids]
                 self.store.finish(str(message.id), decision, self.knowledge.manifest['snapshot_id'], labels,related_ticket)
+                if retry_reference is not None:
+                    self.store.consume_retry(retry_reference,str(message.author.id))
         except Exception as exc:
-            self.store.fail(str(message.id))
+            self.store.fail(str(message.id),related_ticket)
             # No raw questions, exception bodies, credentials, or player data in service logs.
             log.warning("Inquiry processing failed: %s", type(exc).__name__)
             await self.flush()

@@ -21,7 +21,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS messages (
           id TEXT PRIMARY KEY, guild TEXT NOT NULL, channel TEXT NOT NULL, author TEXT NOT NULL,
           question TEXT NOT NULL, created REAL NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL,
-          decision TEXT, parts TEXT, sent_parts INTEGER NOT NULL DEFAULT 0, ticket INTEGER);
+          decision TEXT, parts TEXT, sent_parts INTEGER NOT NULL DEFAULT 0, ticket INTEGER,
+          origin_ticket INTEGER);
         CREATE TABLE IF NOT EXISTS tickets (
           id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, title TEXT NOT NULL,
           status TEXT NOT NULL DEFAULT 'suspected', snapshot TEXT NOT NULL,
@@ -44,6 +45,8 @@ class Store:
         CREATE INDEX IF NOT EXISTS messages_author_time ON messages(author, created);
         CREATE INDEX IF NOT EXISTS tickets_fingerprint ON tickets(fingerprint);
         """)
+        if 'origin_ticket' not in {row['name'] for row in self.db.execute('PRAGMA table_info(messages)')}:
+            self.db.execute('ALTER TABLE messages ADD COLUMN origin_ticket INTEGER')
         path.chmod(0o600)
 
     def bind(self, cfg: Config):
@@ -54,13 +57,15 @@ class Store:
             if (row['guild'],row['channel']) != (str(cfg.guild_id),str(cfg.channel_id)):
                 raise ValueError("Database belongs to another guild/channel; choose a new database")
 
-    def reserve(self, cfg: Config, message: str, author: str, question: str, now=None):
+    def reserve(self, cfg: Config, message: str, author: str, question: str, now=None, origin_ticket=None):
         now = time.time() if now is None else now
         day = datetime.fromtimestamp(now, ZoneInfo("Asia/Seoul")).date().isoformat()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self._recover_processing(now-390)
             self.db.execute("DELETE FROM messages WHERE ticket IS NULL AND status IN ('sent','error') AND created<?", (now-7*86400,))
+            self.db.execute("DELETE FROM retry_links WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=retry_links.original)")
+            self.db.execute("DELETE FROM message_sources WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=message_sources.message)")
             if self.db.execute("SELECT 1 FROM messages WHERE id=?", (message,)).fetchone():
                 return "duplicate"
             recent = self.db.execute("SELECT MAX(created) FROM messages WHERE author=?", (author,)).fetchone()[0]
@@ -70,8 +75,8 @@ class Store:
                 return "daily_limit"
             if self.db.execute("SELECT COUNT(*) FROM messages WHERE status='processing'").fetchone()[0] >= cfg.max_parallel_requests:
                 return "busy"
-            self.db.execute("INSERT INTO messages(id,guild,channel,author,question,created,day,status) VALUES(?,?,?,?,?,?,?,'processing')",
-                            (message,str(cfg.guild_id),str(cfg.channel_id),author,question,now,day))
+            self.db.execute("INSERT INTO messages(id,guild,channel,author,question,created,day,status,origin_ticket) VALUES(?,?,?,?,?,?,?,'processing',?)",
+                            (message,str(cfg.guild_id),str(cfg.channel_id),author,question,now,day,origin_ticket))
         return "accepted"
 
     def history(self, author: str, before: float):
@@ -118,12 +123,20 @@ class Store:
             self.db.execute("INSERT OR IGNORE INTO retry_links VALUES(?,?,?)", (message,original,author))
 
     def retry_question(self, reference: str, author: str):
-        row = self.db.execute("""SELECT original.question FROM retry_links r
+        row = self.db.execute("""SELECT original.question, original.origin_ticket FROM retry_links r
           JOIN messages original ON original.id=r.original
           WHERE r.message=? AND r.author=? AND original.author=?
-          AND original.decision IS NULL AND original.status IN ('ready','sent')""",
+          AND original.decision IS NULL AND original.status IN ('ready','sent')
+          AND (original.origin_ticket IS NULL OR EXISTS (
+            SELECT 1 FROM tickets t JOIN messages m ON m.ticket=t.id
+            WHERE t.id=original.origin_ticket AND m.author=original.author
+            AND t.status IN ('suspected','investigating','needs_information')))""",
           (reference,author,author)).fetchone()
-        return row['question'] if row else None
+        return {'question':row['question'], 'ticket':row['origin_ticket']} if row else None
+
+    def consume_retry(self, reference: str, author: str):
+        with self.db:
+            self.db.execute('DELETE FROM retry_links WHERE message=? AND author=?',(reference,author))
 
     def finish(self, message: str, decision: Decision, snapshot: str, source_labels: list[str], related_ticket=None):
         now = time.time()
@@ -172,12 +185,12 @@ class Store:
                             (message,snapshot,json.dumps(source_labels,ensure_ascii=False)))
         return ticket_id
 
-    def fail(self, message: str):
+    def fail(self, message: str, related_ticket=None):
         notice = ('자료 확인 시간이 초과되거나 오류가 발생했습니다. 질문은 보관했지만 답변과 티켓 접수는 '
                   '완료되지 않았습니다. 이 답변에 `재시도`라고 답장하면 같은 질문을 다시 확인합니다.')
         with self.db:
-            self.db.execute("UPDATE messages SET status='ready',parts=?,sent_parts=0 WHERE id=? AND status='processing'",
-                            (json.dumps([notice],ensure_ascii=False),message))
+            self.db.execute("UPDATE messages SET status='ready',parts=?,sent_parts=0,origin_ticket=? WHERE id=? AND status='processing'",
+                            (json.dumps([notice],ensure_ascii=False),related_ticket,message))
 
     def pending(self):
         return self.db.execute("SELECT * FROM messages WHERE status='ready' ORDER BY created LIMIT 20").fetchall()

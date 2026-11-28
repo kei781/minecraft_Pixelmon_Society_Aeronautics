@@ -260,6 +260,11 @@ class Fixture(unittest.TestCase):
             await advisor.answer('그건 어디서 구해?', [{'question':'레드 와인 제작법','answer':'...'}])
             sources=json.loads(parse.await_args.kwargs['input'])['sources']
             self.assertIn('operator-notes/red-wine.md',[s['path'] for s in sources])
+            await advisor.answer('재료는 뭐가 필요해?', [
+                {'question':'레드 와인 제작법','answer':'...'},
+                {'question':'PSA-0001 운영자 확인 요청','answer':'와인 종류를 알려 주세요.'}])
+            sources=json.loads(parse.await_args.kwargs['input'])['sources']
+            self.assertIn('operator-notes/red-wine.md',[s['path'] for s in sources])
             await advisor.answer('돌곡괭이 제작법', [{'question':'레드 와인 제작법','answer':'...'}])
             sources=json.loads(parse.await_args.kwargs['input'])['sources']
             self.assertEqual(sources[0]['path'],'operator-notes/stone.md')
@@ -307,6 +312,16 @@ class Fixture(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'unverified external link'): await advisor.answer('stone_pickaxe',[])
         asyncio.run(run())
 
+    def test_ai_rejects_internal_paths_in_model_answer(self):
+        async def run():
+            for path in ('recipes/stone.js','kubejs/server_scripts/recipes/addMiscRecipes.js'):
+                d=decision(source_ids=[self.document['id']]);d.answer=f'근거는 {path}입니다.'
+                parse=AsyncMock(return_value=SimpleNamespace(output_parsed=d))
+                advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
+                with self.assertRaisesRegex(ValueError,'internal source path'):
+                    await advisor.answer('stone_pickaxe',[])
+        asyncio.run(run())
+
     def test_unsupported_guidance_becomes_question(self):
         async def run():
             d=decision();d.category='guidance';d.answer='invented recipe'
@@ -335,12 +350,23 @@ class Fixture(unittest.TestCase):
         self.assertIn('재시도',json.loads(row['parts'])[0])
         self.assertIsNone(row['decision'])
         self.store.link_retry('900','1','alice')
-        self.assertEqual(self.store.retry_question('900','alice'),'품질을 올리는 방법')
+        self.assertEqual(self.store.retry_question('900','alice')['question'],'품질을 올리는 방법')
         self.assertIsNone(self.store.retry_question('900','bob'))
         self.store.sent_part('1')
         restarted=Store(self.cfg.database)
-        self.assertEqual(restarted.retry_question('900','alice'),'품질을 올리는 방법')
+        self.assertEqual(restarted.retry_question('900','alice')['question'],'품질을 올리는 방법')
         restarted.db.close()
+
+    def test_retention_cleans_retry_and_source_records_with_old_messages(self):
+        self.store.reserve(self.cfg,'1','alice','old failed inquiry',1000)
+        self.store.fail('1'); self.store.link_retry('900','1','alice'); self.store.sent_part('1')
+        self.store.reserve(self.cfg,'2','alice','old guidance',1040)
+        d=decision();d.category='guidance'
+        self.store.finish('2',d,'s1',['recipes/old.js:4']);self.store.sent_part('2')
+        self.store.reserve(self.cfg,'3','bob','new inquiry',1040+8*86400)
+        self.assertIsNone(self.store.retry_question('900','alice'))
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM retry_links').fetchone()[0],0)
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM message_sources').fetchone()[0],0)
 
     def test_bot_retry_reply_reuses_saved_question_without_retyping(self):
         from psa_support.bot import SupportBot
@@ -364,13 +390,73 @@ class Fixture(unittest.TestCase):
                 await bot.on_message(message(1,'품질을 올리는 방법'))
             self.assertEqual([dict(row) for row in bot.store.db.execute('SELECT id,status FROM messages')],
                              [{'id':'1','status':'sent'}])
-            self.assertEqual(bot.store.retry_question('900','alice'),'품질을 올리는 방법')
+            self.assertEqual(bot.store.retry_question('900','alice')['question'],'품질을 올리는 방법')
             ref=SimpleNamespace(message_id=900,channel_id=222)
             with patch('psa_support.bot.time.time',return_value=1030):
                 await bot.on_message(message(2,'재시도',ref))
             self.assertEqual(answer.await_args_list[1].args[0],'품질을 올리는 방법')
             self.assertEqual(bot.store.db.execute("SELECT question FROM messages WHERE id='2'").fetchone()[0],
                              '품질을 올리는 방법')
+            self.assertIsNone(bot.store.retry_question('900','alice'))
+            bot.store.db.close()
+        asyncio.run(run())
+
+    def test_failed_ticket_followup_retry_keeps_ticket_and_report_context(self):
+        from psa_support.bot import SupportBot
+        import discord
+        async def run():
+            self.store.reserve(self.cfg,'1','alice','배틀 정지',1000)
+            ticket=self.store.finish('1',decision(),'s1',[])
+            self.store.sent_part('1')
+            self.store.link_reply('800',ticket,'alice')
+            answer=AsyncMock(side_effect=[TimeoutError(),decision()])
+            bot=SupportBot(self.cfg,SimpleNamespace(answer=answer))
+            delivery=Mock(spec=discord.TextChannel)
+            delivery.id=222;delivery.guild=SimpleNamespace(id=111)
+            delivery.send=AsyncMock(side_effect=[SimpleNamespace(id=900),SimpleNamespace(id=901)])
+            bot.get_channel=lambda _:delivery
+            typing=Mock();typing.__aenter__=AsyncMock();typing.__aexit__=AsyncMock(return_value=False)
+            channel=SimpleNamespace(id=222,typing=lambda:typing)
+            def message(mid, content, ref):
+                return SimpleNamespace(id=mid,guild=SimpleNamespace(id=111),channel=channel,
+                                       author=SimpleNamespace(id='alice',bot=False),webhook_id=None,
+                                       content=content,attachments=[],
+                                       reference=SimpleNamespace(message_id=ref,channel_id=222))
+            with patch('psa_support.bot.time.time',return_value=2000):
+                await bot.on_message(message(2,'조로아가 세 번째였어요',800))
+            self.assertEqual(bot.store.db.execute("SELECT origin_ticket FROM messages WHERE id='2'").fetchone()[0],ticket)
+            self.assertEqual(bot.store.retry_question('900','alice')['ticket'],ticket)
+            with patch('psa_support.bot.time.time',return_value=2030):
+                await bot.on_message(message(3,'재시도',900))
+            self.assertEqual(bot.store.db.execute("SELECT ticket FROM messages WHERE id='3'").fetchone()[0],ticket)
+            self.assertEqual(len(bot.store.tickets()[0]['reports']),2)
+            self.assertIsNone(bot.store.retry_question('900','alice'))
+            bot.store.db.close()
+        asyncio.run(run())
+
+    def test_restart_retry_preserves_existing_ticket_context(self):
+        self.store.reserve(self.cfg,'1','alice','배틀 정지',1000)
+        ticket=self.store.finish('1',decision(),'s1',[])
+        self.store.reserve(self.cfg,'2','alice','추가 정보',1040,origin_ticket=ticket)
+        restarted=Store(self.cfg.database)
+        restarted.recover_processing()
+        restarted.link_retry('900','2','alice')
+        self.assertEqual(restarted.retry_question('900','alice')['ticket'],ticket)
+        restarted.db.close()
+
+    def test_invalid_retry_does_not_use_codex_or_request_quota(self):
+        from psa_support.bot import SupportBot
+        async def run():
+            advisor=SimpleNamespace(answer=AsyncMock())
+            bot=SupportBot(self.cfg,advisor)
+            message=SimpleNamespace(id=2,guild=SimpleNamespace(id=111),channel=SimpleNamespace(id=222),
+                                    author=SimpleNamespace(id='bob',bot=False),webhook_id=None,
+                                    content='재시도',attachments=[],reference=SimpleNamespace(message_id=900,channel_id=222),
+                                    reply=AsyncMock())
+            await bot.on_message(message)
+            advisor.answer.assert_not_awaited()
+            self.assertEqual(bot.store.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],0)
+            message.reply.assert_awaited_once()
             bot.store.db.close()
         asyncio.run(run())
 

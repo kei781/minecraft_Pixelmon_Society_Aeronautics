@@ -41,10 +41,25 @@ class Advisor:
     async def answer(self, question: str, history: list[dict]):
         evidence = {"question": question, "history": history}
         # Local retrieval avoids spending a full high-reasoning turn before the answer.
-        queries = [question]
-        if history and re.search(r'(?:그건|그걸|그게|그거|그것|이건|이걸|이거)', question):
-            queries.append(history[-1]['question'])
-        sources = self.knowledge.search(queries, limit=10)
+        current = self.knowledge.search([question], limit=10)
+        previous = next((item['question'] for item in reversed(history)
+                         if not item['question'].startswith('PSA-')), None)
+        if previous:
+            context = self.knowledge.search([previous], limit=3)
+            # Keep the current question's best match, then bring a few prior-topic
+            # sources forward for elliptical follow-ups without flooding the answer.
+            contextual = re.search(r'^(?:그|이|저|재료|어디|어떻게|몇)', question)
+            candidates = ([*current[:1], *context, *current[1:]] if contextual
+                          else [*current[:7], *context, *current[7:]])
+            sources, seen = [], set()
+            for source in candidates:
+                if source['id'] not in seen:
+                    sources.append(source)
+                    seen.add(source['id'])
+                if len(sources) == 10:
+                    break
+        else:
+            sources = current
         self.last_sources = [s["path"] for s in sources]
         payload = json.dumps({**evidence, "pack_snapshot": {k:self.knowledge.manifest[k] for k in ("snapshot_id","captured_at","kind")},
                               "sources": sources}, ensure_ascii=False)
@@ -66,6 +81,9 @@ class Advisor:
         source_urls = set().union(*(urls(s['text']) for s in sources))
         if urls(result.answer) - source_urls:
             raise ValueError('answer includes an unverified external link')
+        if (any(s['path'] in result.answer for s in sources)
+                or re.search(r'(?<![\w/])(?:kubejs|config|operator-notes|patchouli_books|docs)/[A-Za-z0-9_./-]+',result.answer)):
+            raise ValueError('answer includes an internal source path')
         if result.category == "guidance" and not result.source_ids:
             result.category = "needs_information"
             result.answer = "현재 합팩 자료에서 근거를 확인하지 못했습니다. 관련 아이템·블록의 정확한 이름과 어떤 작업 중인지 알려 주세요."
