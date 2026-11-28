@@ -99,7 +99,10 @@ public final class MinecraftQaControl {
                     // Report only the screen class, never player/account state.
                     Object screen = client.getClass().getField("f_91080_").get(client);
                     String screenClass = screen == null ? "none" : screen.getClass().getName();
-                    write(directory, run, action, "completed;screen=" + screenClass, null);
+                    String size = screen == null ? "" : ";width="
+                            + screen.getClass().getField("f_96543_").getInt(screen) + ";height="
+                            + screen.getClass().getField("f_96544_").getInt(screen);
+                    write(directory, run, action, "completed;screen=" + screenClass + size, null);
                 }
             } catch (Throwable failure) {
                 Throwable cause = failure instanceof InvocationTargetException ? failure.getCause() : failure;
