@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.GameRules;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.item.ItemTossEvent;
@@ -192,7 +193,7 @@ public final class ItemLock {
         if (!(event.getPlayer() instanceof ServerPlayer player)) return;
         // These are lifecycle drops, not a voluntary throw. In particular,
         // removal can run AFTER the final logout save; never escrow then.
-        if (!player.isAlive() || player.hasDisconnected()) return;
+        if (player instanceof FakePlayer || player.isDeadOrDying() || player.hasDisconnected()) return;
         ItemStack stack = event.getEntity().getItem();
         if (!isLocked(stack)) return;
         stored(player).add(stack.save(new CompoundTag()));
@@ -203,7 +204,8 @@ public final class ItemLock {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void logout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player) || !player.isAlive()) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || player instanceof FakePlayer
+                || player.isDeadOrDying()) return;
         // Forge fires logout before PlayerList.save, whereas menu removal is
         // after it. Move both cursors before the final durable player save.
         storeCursor(player, player.inventoryMenu);

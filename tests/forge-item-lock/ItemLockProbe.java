@@ -31,6 +31,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.common.MinecraftForge;
@@ -47,7 +49,7 @@ import net.minecraftforge.fml.ModList;
 public final class ItemLockProbe {
     private final Map<String,Object> results = new LinkedHashMap<>();
     private ServerLevel level;
-    private FakePlayer player;
+    private ServerPlayer player;
     private MinecraftServer activeServer;
     private Runnable deferred;
     private int ticksUntilCheck;
@@ -97,7 +99,7 @@ public final class ItemLockProbe {
         server.execute(() -> {
             try {
                 level=server.overworld();
-                player=FakePlayerFactory.get(level,new GameProfile(UUID.randomUUID(),"PSAItemLockQA"));
+                player=lifecyclePlayer(server);
                 player.setPos(.5,80,.5);
                 // A FakePlayer supplies no normal player chunk ticket. Some pack
                 // optimizations unload spawn chunks with zero real players.
@@ -213,7 +215,7 @@ public final class ItemLockProbe {
             check(worldItems()==0 && ItemLock.stored(player).size()==1,"overflow was lost or dropped");
             ItemLock.returnStored(player);check(ItemLock.stored(player).size()==1,"full inventory voided item");
             CompoundTag saved=player.saveWithoutId(new CompoundTag());
-            FakePlayer restored=FakePlayerFactory.get(level,new GameProfile(UUID.randomUUID(),"PSAItemLockLoad"));
+            ServerPlayer restored=lifecyclePlayer(server);
             restored.load(saved);check(ItemLock.stored(restored).size()==1,"pending return did not persist");
             restored.getInventory().setItem(5,ItemStack.EMPTY);ItemLock.returnStored(restored);
             check(ItemLock.stored(restored).isEmpty() && restored.getInventory().getItem(5).getCount()==8
@@ -363,7 +365,8 @@ public final class ItemLockProbe {
                     "death_cursor_drop_after_actual_respawn","death_vanishing_escrow_matches_inventory"};
             results.put(names[scenario],"PASS");
             if(scenario<3) deathCheck(server,scenario+1);
-            else { level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false,server);reset();trashChecks(); }
+            else { level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false,server);
+                reset();trashChecks();dimensionCheck(server); }
         });
     }
 
@@ -421,5 +424,63 @@ public final class ItemLockProbe {
                     && getTrash().getCount()==8,"unlocked trash cursor changed");
         });
         reset();setTrash(ItemStack.EMPTY);
+    }
+
+    private void dimensionCheck(MinecraftServer server) {
+        reset();ServerLevel destination=server.getLevel(Level.NETHER);
+        check(destination!=null,"test nether unavailable");
+        ServerPlayer moving=lifecyclePlayer(server);
+        if(ModList.get().isLoaded("ftbteams")) {
+            // FTB Quests' dimension event requires the real team's data. This
+            // initializes its native API, without inventing authentication or
+            // bypassing the actual dimension-change handlers.
+            try {
+                Class<?> type=Class.forName("dev.ftb.mods.ftbteams.data.TeamManagerImpl");
+                Object manager=type.getField("INSTANCE").get(null);
+                type.getMethod("playerLoggedIn",ServerPlayer.class,UUID.class,String.class)
+                        .invoke(manager,moving,moving.getUUID(),moving.getGameProfile().getName());
+                check(((java.util.Optional<?>)type.getMethod("getTeamForPlayer",ServerPlayer.class)
+                        .invoke(manager,moving)).isPresent(),"native FTB team initialization failed");
+                results.put("dimension_ftb_team_initialized",true);
+            } catch(ReflectiveOperationException ex) { throw new AssertionError("FTB fixture initialization failed",ex); }
+        }
+        moving.inventoryMenu.setCarried(locked(8));
+        moving.teleportTo(destination,.5,80,.5,0,0);
+        check(moving.serverLevel()==destination,"native dimension teleport failed");
+        ItemLock.returnStored(moving);
+        check(ItemLock.stored(moving).isEmpty() && moving.getInventory().getItem(0).getCount()==8
+                && ItemLock.isLocked(moving.getInventory().getItem(0)),"dimension transfer lost locked cursor");
+        moving.disconnect();server.getPlayerList().remove(moving);
+        later(() -> {
+            check(worldItems()==0,"locked cursor dropped in source dimension");
+            results.put("dimension_transfer_cursor_preserved","PASS");robotDrop(server,0);
+        });
+    }
+
+    private void robotDrop(MinecraftServer server,int path) {
+        reset();FakePlayer robot=FakePlayerFactory.get(level,new GameProfile(UUID.randomUUID(),"PSAItemLockRobot"));
+        robot.setPos(.5,80,.5);robot.getInventory().clearContent();robot.getInventory().selected=0;
+        if(path==0) check(robot.drop(locked(8),false)!=null,"fake player direct toss blocked");
+        else if(path==1) {
+            robot.getInventory().setItem(0,locked(8));
+            check(robot.drop(false) && robot.getMainHandItem().getCount()==7,"fake player selected drop blocked");
+        } else {
+            robot.getInventory().setItem(0,locked(8));
+            int slot=-1;
+            for(int i=0;i<robot.containerMenu.slots.size();i++) {
+                Slot s=robot.containerMenu.getSlot(i);
+                if(s.container==robot.getInventory() && s.getContainerSlot()==0) {slot=i;break;}
+            }
+            check(slot>=0,"fake player GUI slot unavailable");
+            robot.containerMenu.clicked(slot,1,ClickType.THROW,robot);
+            check(robot.getMainHandItem().isEmpty(),"fake player GUI drop blocked");
+        }
+        later(() -> {
+            check(worldItems()==1 && worldQuantity()==(path==1?1:8) && ItemLock.stored(robot).isEmpty(),
+                    "fake player drop lost or escrowed");
+            results.put(new String[]{"fake_player_direct_toss_unchanged","fake_player_selected_drop_unchanged",
+                    "fake_player_gui_drop_unchanged"}[path],"PASS");
+            robot.getInventory().clearContent();if(path<2) robotDrop(server,path+1);else reset();
+        });
     }
 }

@@ -17,7 +17,8 @@ CASES={'original_enchants_damage_lore_roundtrip','empty_tag_roundtrip',
        'logout_inventory_cursor_final_disk_save','logout_chest_and_inventory_cursor_final_disk_save',
        'disconnected_toss_fallback_unchanged','death_pending_drop_and_actual_respawn',
        'death_keep_inventory_preserved','death_cursor_drop_after_actual_respawn',
-       'death_vanishing_escrow_matches_inventory'}
+       'death_vanishing_escrow_matches_inventory','dimension_transfer_cursor_preserved',
+       'fake_player_direct_toss_unchanged','fake_player_selected_drop_unchanged','fake_player_gui_drop_unchanged'}
 TRASH_CASES={'trash_slot_delete_locked','trash_slot_cursor_left_locked','trash_slot_cursor_right_locked',
              'trash_slot_unlock_delete_unchanged','trash_slot_unlock_cursor_unchanged'}
 
