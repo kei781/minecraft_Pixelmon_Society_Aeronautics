@@ -35,7 +35,7 @@ public final class FieldVisualConfigScreen extends Screen {
                 button.m_93666_(label("shadows", FieldVisualOptions.shadowsInField()));
             }
         }).m_252987_(left, top + 44, width, 20).m_253136_());
-        this.m_142416_(Button.m_253074_(Component.m_237115_(KEY + "done"), button -> m_7861_())
+        this.m_142416_(Button.m_253074_(Component.m_237115_(KEY + "done"), button -> m_7379_())
                 .m_252987_((this.f_96543_ - Math.min(100, width)) / 2,
                         top + 90, Math.min(100, width), 20).m_253136_());
     }
@@ -46,18 +46,18 @@ public final class FieldVisualConfigScreen extends Screen {
         super.m_88315_(graphics, mouseX, mouseY, partialTick);
         int top = Math.max(4, (this.f_96544_ - 116) / 2);
         int center = this.f_96543_ / 2;
-        graphics.m_280430_(this.f_96547_, this.f_96539_, center, top + 2, 0xFFFFFF);
-        graphics.m_280430_(this.f_96547_, Component.m_237115_(KEY + "battle_note"),
+        graphics.m_280653_(this.f_96547_, this.f_96539_, center, top + 2, 0xFFFFFF);
+        graphics.m_280653_(this.f_96547_, Component.m_237115_(KEY + "battle_note"),
                 center, top + 70, 0xAAAAAA);
         if (FieldVisualOptions.hasReadError() || FieldVisualOptions.hasWriteError()) {
-            graphics.m_280430_(this.f_96547_, Component.m_237115_(KEY
+            graphics.m_280653_(this.f_96547_, Component.m_237115_(KEY
                     + (FieldVisualOptions.hasWriteError() ? "write_error" : "read_error")),
                     center, top + 80, 0xFF7777);
         }
     }
 
     @Override
-    public void m_7861_() {
+    public void m_7379_() {
         this.f_96541_.m_91152_(parent);
     }
 }
