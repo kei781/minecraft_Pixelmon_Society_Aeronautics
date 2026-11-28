@@ -1,0 +1,46 @@
+--- a/server-control.sh
++++ b/server-control.sh
+@@ -44,6 +44,19 @@
+     if hashlib.sha256(cry_module.read_bytes()).hexdigest() != cry_expected["sha256"]:
+         raise SystemExit("Pinned Pixelmon ambient cry module differs")
+     cry_extra = 1
++pause_expected = {"path": "mods/PSA-Empty-Server-Pause-0.1.0.jar",
++    "sha256": "d3e95521179c3b7c6266234fe9f09d0253b580b787f7d1cb33aba219452483b8",
++    "server_only": True, "source": "compat/empty-pause"}
++pause_module = Path(pause_expected["path"])
++pause_extra = 0
++if pause_module.exists() or pause_module.is_symlink() or profile.get("empty_pause_compatibility") is not None:
++    if profile.get("empty_pause_compatibility") != pause_expected:
++        raise SystemExit("Exact empty-server pause declaration required")
++    if Path("mods").is_symlink() or pause_module.is_symlink() or not pause_module.is_file():
++        raise SystemExit("Regular pinned empty-server pause module required")
++    if hashlib.sha256(pause_module.read_bytes()).hexdigest() != pause_expected["sha256"]:
++        raise SystemExit("Pinned empty-server pause module differs")
++    pause_extra = 1
+ item_lock_expected = {"path": "mods/PSA-Item-Lock-1.0.jar",
+     "sha256": "7ea8a2f122a1e08f6a69119a7c7221091f2b897fc597d68c72818ae8f5890ef1",
+     "server_only": True, "source": "compat/item-lock"}
+@@ -59,11 +72,11 @@
+     extra_mods = 1
+ module = Path(expected["path"])
+ if not module.exists() and not module.is_symlink() and profile.get("datapack_sync_compatibility") is None:
+-    if profile.get("top_level_mod_jars", 313) != 313 + extra_mods + cry_extra:
++    if profile.get("top_level_mod_jars", 313) != 313 + extra_mods + cry_extra + pause_extra:
+         raise SystemExit("Declared server-only datapack module missing")
+-    print(313 + extra_mods + cry_extra)
++    print(313 + extra_mods + cry_extra + pause_extra)
+     raise SystemExit(0)
+-if profile.get("top_level_mod_jars") != 314 + extra_mods + cry_extra or profile.get("datapack_sync_compatibility") != expected:
++if profile.get("top_level_mod_jars") != 314 + extra_mods + cry_extra + pause_extra or profile.get("datapack_sync_compatibility") != expected:
+     raise SystemExit("Exact server-only datapack module declaration required")
+ if Path("mods").is_symlink():
+     raise SystemExit("Regular mod directory required")
+@@ -72,7 +85,7 @@
+     path = Path(name)
+     if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != wanted:
+         raise SystemExit("Pinned server-only datapack module or target differs")
+-print(314 + extra_mods + cry_extra)
++print(314 + extra_mods + cry_extra + pause_extra)
+ PY
+     )
+     [[ "$(find mods -maxdepth 1 -type f -name '*.jar' | wc -l)" -eq "$expected_mods" ]] || { echo 'Unexpected mod inventory' >&2; exit 1; }
