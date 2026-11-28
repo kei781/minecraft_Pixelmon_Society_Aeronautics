@@ -25,9 +25,14 @@ spectating; known per-Pokemon battle state also restores them. Pokemon previews
 outside the world render pass retain their original animations. It does not
 change the server's ambient cry rate; that is a separate server add-on.
 
-This is a candidate: 0.3.0's in-game options, battle recovery, shader appearance,
-and Windows FPS change still need runtime validation. Some per-frame Pokemon VBO
-work remains. Do not assume a particular FPS improvement.
+Isolated Mac QA verified the native Config screen, independent hot toggles,
+Oculus shadow path, actual battle entry and field recovery, and a nondefault
+setting surviving a normal restart. Spectating, another player's battle, and
+Windows frame-time changes remain unmeasured. Some per-frame Pokemon VBO work
+remains. Do not assume a particular FPS improvement.
+
+Client JAR SHA256:
+22d26af57846cdbe4d974508508693b09bb539160360664ef372886c9b237399
 
 Operators can use tools/install_pixelmon_field_visuals.py in the source tree for
 exact 356-mod v22 hash checks and a recorded install/rollback instead of manual
