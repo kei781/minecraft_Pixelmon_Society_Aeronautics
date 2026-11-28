@@ -12,7 +12,7 @@ This is a dedicated-server-only add-on. Clients do not install it. The initial s
 
 `tools/build_empty_pause.py` pins the exact Minecraft 1.20.1 SRG server JAR and Forge 47.4.20 universal JAR by SHA-256, compiles with Java 17, and makes a deterministic add-on JAR. Run it twice to separate fresh output paths and compare SHA-256 before use.
 
-`tools/stage_empty_pause.py --preflight JAR --server-root ROOT` verifies the stopped-server baseline's 316 JAR hashes, owned profile/control files, and exact add-on. `--apply JAR` requires the server to be stopped, backs up only the three changed gate files, and installs the JAR with an exact 317-JAR start gate. `--rollback` requires a stopped server and restores those files plus removes only this add-on; it never rewinds the world. Normal operator maintenance separately takes a stopped full-world backup before staging. Do not run `--apply` until runtime QA and independent review are complete.
+`tools/stage_empty_pause.py --preflight JAR --server-root ROOT` reads and verifies the baseline's 316 JAR hashes, owned profile/control files, and exact add-on without changing or stopping the server. `--apply JAR` requires the server to be stopped, holds its start lock through the transaction, backs up only the three changed gate files, and installs the JAR with an exact 317-JAR start gate. `--rollback` holds the same lock, requires a stopped server, and restores those files plus removes only this add-on; it never rewinds the world. Normal operator maintenance separately takes a stopped full-world backup before staging. Do not run `--apply` until runtime QA and independent review are complete.
 
 ## Verification gates
 

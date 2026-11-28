@@ -4,10 +4,12 @@ The fixture replaces production SHA pins with synthetic bytes. Its inventory
 wrapper still checks every actual JAR byte; only the two inline production
 identity checks receive fixture-only pinned values after that check succeeds.
 """
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -91,6 +93,32 @@ class EmptyPauseStagingTests(unittest.TestCase):
         self.assertFalse((self.root / "mods" / stage.NAME).exists())
         self.assertFalse((self.root / stage.BACKUP).exists())
         self.actual_inventory(self.root, stage.BASE_COUNT)
+
+    def tree_hashes(self):
+        return {str(p.relative_to(self.root)): stage.digest(p)
+                for p in self.root.rglob("*") if p.is_file()}
+
+    @contextmanager
+    def held_control_lock(self):
+        # Separate process proves the lock excludes an independent server start.
+        code = ("import fcntl,sys; f=open(sys.argv[1], 'a+b'); "
+                "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()")
+        holder = subprocess.Popen(
+            [sys.executable, "-c", code, str(self.root / ".psa-control.lock")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            self.assertEqual(holder.stdout.readline(), b"held\n")
+            yield
+        finally:
+            holder.stdin.close()
+            try:
+                holder.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                holder.kill()
+                holder.wait(timeout=5)
+            holder.stdout.close()
+            holder.stderr.close()
+            self.assertEqual(holder.returncode, 0)
 
     def test_stopped_round_trip_preserves_all_316_original_jars(self):
         stage.preflight(self.root, self.addon)
@@ -186,6 +214,78 @@ class EmptyPauseStagingTests(unittest.TestCase):
         self.assertTrue((self.root / stage.BACKUP).is_dir())
         self.assertEqual(stage.digest(self.root / "mods" / stage.NAME), sha(self.addon.read_bytes()))
         self.assert_original_jars()
+        stage.rollback(self.root)
+        self.assert_baseline_restored()
+
+    def test_lock_holder_rejects_apply_and_rollback_without_mutation(self):
+        with self.held_control_lock():
+            before = self.tree_hashes()
+            with self.assertRaisesRegex(ValueError, "control lock"):
+                stage.apply(self.root, self.addon)
+            self.assertEqual(self.tree_hashes(), before)
+        self.assert_baseline_restored()
+
+        stage.apply(self.root, self.addon)
+        with self.held_control_lock():
+            before = self.tree_hashes()
+            with self.assertRaisesRegex(ValueError, "control lock"):
+                stage.rollback(self.root)
+            self.assertEqual(self.tree_hashes(), before)
+        self.assertTrue((self.root / stage.BACKUP).is_dir())
+        stage.rollback(self.root)
+        self.assert_baseline_restored()
+
+    def test_rollback_rejects_tampered_gate_backup_addon_mod_and_extra_jar(self):
+        stage.apply(self.root, self.addon)
+        targets = (
+            ("staged gate", self.root / "server-control.sh", "Staged or backup files changed"),
+            ("backup", self.root / stage.BACKUP / "server-control.sh", "Staged or backup files changed"),
+            ("add-on", self.root / "mods" / stage.NAME, "Staged add-on changed"),
+            ("original mod", self.root / "mods" / "base-000.jar", "Original mod changed"),
+        )
+        for label, path, error in targets:
+            with self.subTest(label=label):
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n# changed\n")
+                try:
+                    before = self.tree_hashes()
+                    with self.assertRaisesRegex(ValueError, error):
+                        stage.rollback(self.root)
+                    self.assertEqual(self.tree_hashes(), before)
+                    self.assertTrue((self.root / stage.BACKUP).is_dir())
+                finally:
+                    path.write_bytes(original)
+        extra = self.root / "mods" / "unlisted.jar"
+        extra.write_bytes(b"another mod")
+        try:
+            before = self.tree_hashes()
+            with self.assertRaisesRegex(ValueError, "Mod JAR inventory differs"):
+                stage.rollback(self.root)
+            self.assertEqual(self.tree_hashes(), before)
+        finally:
+            extra.unlink()
+        self.assert_original_jars()
+        stage.rollback(self.root)
+        self.assert_baseline_restored()
+
+    def test_apply_restore_failure_preserves_backup_for_rollback_retry(self):
+        original_write = stage.atomic_write
+        calls = 0
+
+        def fail_stage_and_restore(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls in (2, 3):
+                raise OSError("stage and restoration interrupted")
+            return original_write(*args, **kwargs)
+
+        with patch.object(stage, "atomic_write", side_effect=fail_stage_and_restore):
+            with self.assertRaisesRegex(OSError, "stage and restoration interrupted"):
+                stage.apply(self.root, self.addon)
+        self.assertTrue((self.root / stage.BACKUP).is_dir())
+        self.assertEqual(stage.digest(self.root / "mods" / stage.NAME), sha(self.addon.read_bytes()))
+        self.assert_original_jars()
+        self.assertEqual(len(list((self.root / "mods").glob("*.jar"))), stage.TARGET_COUNT)
         stage.rollback(self.root)
         self.assert_baseline_restored()
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Guarded server-side add-on staging and rollback; never starts/stops Minecraft."""
 import argparse
+import fcntl
+from functools import wraps
 import hashlib
 import json
 import os
@@ -70,6 +72,26 @@ def stopped(root):
         raise ValueError("Stop the owned server before staging or rollback")
 
 
+def with_control_lock(action):
+    """Exclude the server-control start path for the whole file transaction."""
+    @wraps(action)
+    def locked(root, *args):
+        lock_path = root / ".psa-control.lock"
+        if lock_path.is_symlink():
+            raise ValueError("Regular server control lock required")
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+        fd = os.open(lock_path, flags, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError("Server start or maintenance already holds the control lock") from error
+            return action(root, *args)
+        finally:
+            os.close(fd)
+    return locked
+
+
 def patched_script(original):
     regular(PATCH)
     with tempfile.TemporaryDirectory(prefix="psa-pause-gate-") as scratch:
@@ -81,15 +103,17 @@ def patched_script(original):
 
 
 def atomic_write(path, content, mode=None):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".psa-pause-", delete=False) as temp:
-        temporary = Path(temp.name)
-        temp.write(content)
+    temporary = None
     try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".psa-pause-", delete=False) as temp:
+            temporary = Path(temp.name)
+            temp.write(content)
         if mode is not None:
             os.chmod(temporary, mode)
         os.replace(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def preflight(root, addon):
@@ -122,6 +146,7 @@ def preflight(root, addon):
             ".psa-mods.sha256": new_checks}
 
 
+@with_control_lock
 def apply(root, addon):
     prepared = preflight(root, addon)
     stopped(root)
@@ -137,17 +162,19 @@ def apply(root, addon):
                          for name, data in prepared.items()}
         (backup / "staged-sha256.json").write_text(
             json.dumps(staged_hashes, indent=2) + "\n")
-        with tempfile.NamedTemporaryFile(dir=root / "mods", prefix=".psa-pause-", delete=False) as tmp:
-            temp_addon = Path(tmp.name)
-            with addon.open("rb") as source:
-                shutil.copyfileobj(source, tmp)
+        temp_addon = None
         try:
+            with tempfile.NamedTemporaryFile(dir=root / "mods", prefix=".psa-pause-", delete=False) as tmp:
+                temp_addon = Path(tmp.name)
+                with addon.open("rb") as source:
+                    shutil.copyfileobj(source, tmp)
             if digest(temp_addon) != ADDON_HASH:
                 raise ValueError("Copied add-on differs")
             os.link(temp_addon, root / "mods" / NAME)
             mutation_started = True
         finally:
-            temp_addon.unlink(missing_ok=True)
+            if temp_addon is not None:
+                temp_addon.unlink(missing_ok=True)
         for name, data in prepared.items():
             atomic_write(root / name, data, mode=(root / name).stat().st_mode & 0o777)
         inventory(root, TARGET_COUNT)
@@ -173,6 +200,7 @@ def apply(root, addon):
     print("Staged 317th server add-on with pinned gate. Start only after coordination.")
 
 
+@with_control_lock
 def rollback(root):
     stopped(root)
     backup = root / BACKUP
