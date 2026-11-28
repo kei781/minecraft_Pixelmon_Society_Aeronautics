@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="psapixelmonfpsprobe"
+version="0.1.0"
+displayName="PSA Pixelmon FPS disposable probe"
+displayTest="IGNORE_ALL_VERSION"
+description="Disposable local client observer; excluded from the player pack."
+[[dependencies.psapixelmonfpsprobe]]
+modId="pixelmon"
+mandatory=true
+versionRange="[9.2.3]"
+ordering="AFTER"
+side="CLIENT"
+[[dependencies.psapixelmonfpsprobe]]
+modId="oculus"
+mandatory=true
+versionRange="[1.8.0]"
+ordering="AFTER"
+side="CLIENT"
