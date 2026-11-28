@@ -265,6 +265,7 @@ class Fixture(unittest.TestCase):
         async def run():
             docs=list(document_chunks('operator-notes/red-wine.md','레드 와인 품질 숙성 vinery:red_wine red wine'))
             docs+=list(document_chunks('operator-notes/stone.md','돌곡괭이 stone_pickaxe'))
+            docs+=list(document_chunks('kubejs/server_scripts/pixelmon/shiny.js','이로치 확률 진화 그란돈'))
             self.cfg.knowledge.write_text(json.dumps({'manifest':{'snapshot_id':'s1','captured_at':'2026-11-14','kind':'static_pack_sources_not_live_world'},'documents':docs}))
             parse=AsyncMock(return_value=SimpleNamespace(output_parsed=decision()))
             advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
@@ -283,6 +284,14 @@ class Fixture(unittest.TestCase):
             sources=json.loads(parse.await_args.kwargs['input'])['sources']
             self.assertEqual(sources[0]['path'],'operator-notes/stone.md')
             self.assertNotIn('operator-notes/red-wine.md',[s['path'] for s in sources])
+            for question in ('이로치 확률 올리는 법','이상해씨 진화 레벨','그란돈 어디서 나와요',
+                             '어떻게 고대 숙성통 만들어요?'):
+                await advisor.answer(question,[{'question':'레드 와인 제작법','answer':'...'}])
+                sources=json.loads(parse.await_args.kwargs['input'])['sources']
+                expected=advisor.knowledge.search([question],limit=10)
+                self.assertEqual([s['id'] for s in sources],[s['id'] for s in expected],question)
+                if question.startswith('이로치'):
+                    self.assertNotIn('operator-notes/red-wine.md',[s['path'] for s in sources])
         asyncio.run(run())
 
     def test_korean_inflections_and_machine_sources_rank_above_translation_names(self):
@@ -339,7 +348,10 @@ class Fixture(unittest.TestCase):
         async def run():
             for path in ('recipes/stone.js','kubejs/server_scripts/recipes/addMiscRecipes.js',
                          'customMachines/agingCask.js','qualityWasher.js',
-                         'data/society/recipes/x.json','assets/society/lang/ko_kr.json'):
+                         'data/society/recipes/x.json','assets/society/lang/ko_kr.json',
+                         'pixelmon/loot_tables/chests/x.json',
+                         'pixelmon/worldgen/template_pool/npc/gyms/fairy.json',
+                         'society/tags/items/x.json'):
                 d=decision(source_ids=[self.document['id']]);d.answer=f'근거는 {path}입니다.'
                 parse=AsyncMock(return_value=SimpleNamespace(output_parsed=d))
                 advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
