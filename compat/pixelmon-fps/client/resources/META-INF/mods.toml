@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="psapixelmonfieldvisuals"
+version="0.3.0"
+displayName="PSA Pixelmon field visuals"
+displayTest="IGNORE_ALL_VERSION"
+description="Independent field animation and shadow choices; restores both in battles."
+[[dependencies.psapixelmonfieldvisuals]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="CLIENT"
+[[dependencies.psapixelmonfieldvisuals]]
+modId="oculus"
+mandatory=true
+versionRange="[1.8.0]"
+ordering="AFTER"
+side="CLIENT"
+[[dependencies.psapixelmonfieldvisuals]]
+modId="pixelmon"
+mandatory=true
+versionRange="[9.2.3]"
+ordering="AFTER"
+side="CLIENT"
