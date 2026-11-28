@@ -56,6 +56,20 @@ class SupportBot(discord.Client):
                            bot=message.author.bot, webhook=bool(message.webhook_id)):
             return  # Must precede content access, history, persistence, and AI calls.
         question = message.content.strip()
+        reference = getattr(message, 'reference', None)
+        retry_reference = None
+        retry_ticket = None
+        retry_root = None
+        if question == '재시도':
+            retry = (self.store.claim_retry(str(reference.message_id), str(message.author.id), str(message.id))
+                     if reference and reference.channel_id == cfg.channel_id else None)
+            if retry is None:
+                await message.reply('재시도할 문의가 없거나 이미 처리 중입니다. 실패 안내를 확인해 주세요.', mention_author=False)
+                return
+            question = retry['question']
+            retry_ticket = retry['ticket']
+            retry_root = retry['root']
+            retry_reference = str(reference.message_id)
         if not question:
             if message.attachments:
                 await message.reply("증상을 글로 함께 적어 주세요. 현재는 첨부파일 내용을 자동으로 읽지 않습니다.", mention_author=False)
@@ -63,11 +77,24 @@ class SupportBot(discord.Client):
         if len(question) > 3000:
             await message.reply("증상과 재현 순서를 3,000자 이내로 적어 주세요.", mention_author=False)
             return
+        related_ticket = (retry_ticket if retry_reference is not None else
+                          self.store.ticket_for_reply(str(reference.message_id), str(message.author.id))
+                          if reference and reference.channel_id == cfg.channel_id else None)
         now = time.time()
-        result = self.store.reserve(cfg, str(message.id), str(message.author.id), question, now)
+        try:
+            result = self.store.reserve(cfg, str(message.id), str(message.author.id), question, now,
+                                        origin_ticket=related_ticket, retry_root=retry_root)
+        except Exception:
+            if retry_reference is not None:
+                self.store.release_retry(retry_reference,str(message.author.id),str(message.id))
+            raise
         if result == "duplicate":
+            if retry_reference is not None:
+                self.store.release_retry(retry_reference,str(message.author.id),str(message.id))
             return
         if result != "accepted":
+            if retry_reference is not None:
+                self.store.release_retry(retry_reference,str(message.author.id),str(message.id))
             notices = {"cooldown":"잠시 뒤에 이어서 문의해 주세요.",
                        "daily_limit":"오늘의 자동 문의 처리 한도에 도달했습니다. 운영자에게 문의해 주세요.",
                        "busy":"다른 문의를 확인 중입니다. 잠시 뒤에 다시 보내 주세요."}
@@ -75,18 +102,20 @@ class SupportBot(discord.Client):
             return
         try:
             async with message.channel.typing():
-                reference = getattr(message, 'reference', None)
-                related_ticket = self.store.ticket_for_reply(str(reference.message_id), str(message.author.id)) if reference and reference.channel_id == cfg.channel_id else None
                 history = self.store.ticket_context(related_ticket,str(message.author.id)) if related_ticket else self.store.history(str(message.author.id), now)
-                decision = await asyncio.wait_for(self.advisor.answer(question, history), timeout=330)
+                decision = await asyncio.wait_for(self.advisor.answer(question, history), timeout=270)
                 labels = [f"{self.knowledge.documents[s]['path']}:{self.knowledge.documents[s]['line']}"
                           for s in decision.source_ids]
                 self.store.finish(str(message.id), decision, self.knowledge.manifest['snapshot_id'], labels,related_ticket)
+                if retry_reference is not None:
+                    self.store.consume_retry(retry_reference,str(message.author.id),str(message.id))
         except Exception as exc:
-            self.store.fail(str(message.id))
+            self.store.fail(str(message.id),related_ticket)
+            if retry_reference is not None:
+                self.store.release_retry(retry_reference,str(message.author.id),str(message.id))
             # No raw questions, exception bodies, credentials, or player data in service logs.
             log.warning("Inquiry processing failed: %s", type(exc).__name__)
-            await message.reply("자료 확인 중 오류가 발생했습니다. 답변이나 티켓 접수가 완료되지 않았습니다. 잠시 뒤 다시 문의해 주세요.", mention_author=False)
+            await self.flush()
             return
         await self.flush()
 
@@ -109,6 +138,8 @@ class SupportBot(discord.Client):
                         break  # Persisted outbox is retried by the periodic task.
                     if row['ticket'] is not None:
                         self.store.link_reply(str(sent.id),row['ticket'],row['author'])
+                    elif row['decision'] is None:
+                        self.store.link_retry(str(sent.id),row['id'],row['author'])
                     self.store.sent_part(row['id'])
             labels = {'investigating':'조사 중', 'needs_information':'추가 정보 필요',
                       'resolved':'해결', 'not_a_bug':'버그 아님'}
