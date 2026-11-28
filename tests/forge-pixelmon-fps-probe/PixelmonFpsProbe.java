@@ -1,15 +1,23 @@
 package dev.psa.pixelmonfpsprobe;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
+import com.pixelmonmod.pixelmon.client.ClientProxy;
 import com.pixelmonmod.pixelmon.client.models.smd.AnimationType;
 import com.pixelmonmod.pixelmon.entities.pixelmon.AbstractClientEntity;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
+import java.util.Set;
 import java.util.UUID;
+import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.shadows.ShadowRenderingState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -17,121 +25,360 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLPaths;
 
-/** Disposable client-only observer. It never changes an entity, renderer, or input. */
+/** Disposable client observer. Never changes an entity, renderer, or input. */
 @Mod("psapixelmonfpsprobe")
 @Mod.EventBusSubscriber(modid = "psapixelmonfpsprobe", value = Dist.CLIENT)
 public final class PixelmonFpsProbe {
+    private static final Path ROOT = FMLPaths.GAMEDIR.get();
+    // Checked once: per-render filesystem stats would bias the A/B timings and
+    // changing the marker mid-render could unbalance CONTEXT.
+    private static final boolean ENABLED = Boolean.getBoolean("psa.pixelmonFpsProbe")
+            && Files.isRegularFile(ROOT.resolve(".psa-disposable-qa"));
     private static final UUID RUN = UUID.randomUUID();
-    private static final ArrayDeque<Boolean> WALK_CONTEXT = new ArrayDeque<>();
+    private static final Path SCREENSHOT = ROOT.resolve("screenshots/psa-fps-qa-" + RUN + ".png");
+    private static final ArrayDeque<Context> CONTEXT = new ArrayDeque<>();
     private static final ArrayList<Double> FRAME_MS = new ArrayList<>();
-    private static long firstFrame, lastFrame, lastWrite;
-    private static int walkLayers, walkSetup, walkReset, idleLayers, idleSetup;
-    private static int pokemonMain, pokemonShadow, otherMain, otherShadow;
-    private static int groundZero, groundPositive, battleWalkLayers;
-    private static int screenshots;
+    private static final long WARMUP_NS = 30_000_000_000L;
+    private static final long SAMPLE_NS = 60_000_000_000L;
+    private static final Set<String> OPTION_KEYS = Set.of("renderDistance", "simulationDistance",
+            "entityShadows", "fullscreen", "fullscreenResolution", "graphicsMode", "maxFps");
+    private record Context(boolean field, boolean localBattle, boolean spectating,
+                           boolean entityBattle, boolean walk, boolean idle,
+                           boolean shadow, boolean worldRender) {
+        boolean battle() { return localBattle || spectating || entityBattle; }
+        int bucket() { return field ? (shadow ? 1 : 0) : battle() ? (shadow ? 3 : 2) : -1; }
+    }
 
-    private PixelmonFpsProbe() {}
+    private static long worldStart, sampleStart, sampleEnd, lastFrame, lastWrite;
+    private static long frameIndex, lastFieldFrame = -1000;
+    private static boolean measuring, completed, interrupted, screenshotRequested, screenshotSaved;
+    private static boolean intervalsTruncated;
+    private static boolean screenshotCallback, sawFieldMain, sawBattleMain, sawEntityBattle;
+    private static boolean sawFieldPhase, sawBattleAfterField, fieldBattleFieldObserved;
+    private static boolean addonLoaded, shaderStart, shaderEnd;
+    private static String addonSha, probeSha, optionsSha, oculusSha, addonFile, probeFile;
+    private static String worldStartedUtc, sampleStartedUtc, sampleEndedUtc, lastPhase;
+    private static String screenshotMessage = "not_requested", screenshotSha = "missing";
+    private static JsonObject options = new JsonObject();
+    private static final JsonArray phaseTransitions = new JsonArray();
+    // Buckets: field main, field shadow, battle main, battle shadow.
+    private static final int[] layers = new int[4], setups = new int[4], resets = new int[4];
+    private static final int[] rendererReturns = new int[4], groundZero = new int[4], groundPositive = new int[4];
+    private static int frameCount, excludedAfterWrite, fieldRenderFrames, battleRenderFrames;
+    private static int fieldWalkMain, fieldIdleMain, fieldOtherMain;
+    private static int localBattleFrames, spectatingFrames, entityBattleFrames;
+    private static int localBattleLayersMain, spectatingLayersMain, entityBattleLayersMain;
+    private static int pokemonMain, pokemonShadow, otherMain, otherShadow, contextUnderflow;
+    private static int windowWidth, windowHeight;
 
-    private static boolean enabled() {
-        return Boolean.getBoolean("psa.pixelmonFpsProbe")
-                && Files.isRegularFile(FMLPaths.GAMEDIR.get().resolve(".psa-disposable-qa"));
+    // Forge constructs the @Mod class reflectively; it requires public access.
+    public PixelmonFpsProbe() {}
+
+    private static boolean activeWorld() {
+        Minecraft client = Minecraft.m_91087_();
+        return client.f_91073_ != null && client.f_91074_ != null;
+    }
+
+    private static boolean worldRender() {
+        return activeWorld() && Minecraft.m_91087_().f_91080_ == null;
+    }
+
+    private static boolean localBattle() {
+        return ClientProxy.battleManager != null && ClientProxy.battleManager.isBattling();
+    }
+
+    private static boolean spectating() {
+        return ClientProxy.battleManager != null && ClientProxy.battleManager.isSpectating;
+    }
+
+    private static Context classify(AbstractClientEntity entity, boolean shadow, boolean inWorld) {
+        boolean pokemon = entity instanceof PixelmonEntity;
+        boolean local = pokemon && localBattle();
+        boolean watching = pokemon && spectating();
+        boolean entityBattle = pokemon && ((PixelmonEntity) entity).battleController != null;
+        AnimationType animation = pokemon ? entity.getCurrentAnimation() : null;
+        return new Context(pokemon && !local && !watching && !entityBattle,
+                local, watching, entityBattle, animation == AnimationType.WALK,
+                animation == AnimationType.IDLE, shadow, inWorld);
     }
 
     public static void layerBegin(AbstractClientEntity entity) {
-        if (!enabled()) return;
-        boolean walk = entity instanceof PixelmonEntity
-                && entity.getCurrentAnimation() == AnimationType.WALK;
-        WALK_CONTEXT.push(walk);
-        if (walk) {
-            walkLayers++;
-            if (((PixelmonEntity) entity).battleController != null) battleWalkLayers++;
-        } else if (entity instanceof PixelmonEntity
-                && entity.getCurrentAnimation() == AnimationType.IDLE) idleLayers++;
+        if (!ENABLED) return;
+        Context context = classify(entity, ShadowRenderingState.areShadowsCurrentlyBeingRendered(),
+                worldRender());
+        CONTEXT.push(context);
+        if (!context.worldRender()) return;
+        if (context.field() && !context.shadow()) {
+            lastFieldFrame = frameIndex;
+            sawFieldMain = true;
+        }
+        if (context.battle() && !context.shadow()) sawBattleMain = true;
+        if (context.entityBattle()) sawEntityBattle = true;
+        if (!measuring) return;
+        int bucket = context.bucket();
+        if (bucket >= 0) layers[bucket]++;
+        if (context.shadow()) return;
+        if (context.field()) {
+            if (context.walk()) fieldWalkMain++;
+            else if (context.idle()) fieldIdleMain++;
+            else fieldOtherMain++;
+        } else if (context.battle()) {
+            if (context.localBattle()) localBattleLayersMain++;
+            if (context.spectating()) spectatingLayersMain++;
+            if (context.entityBattle()) entityBattleLayersMain++;
+        }
     }
 
     public static void layerEnd() {
-        if (enabled()) WALK_CONTEXT.pop();
+        if (!ENABLED) return;
+        if (CONTEXT.isEmpty()) { contextUnderflow++; return; }
+        CONTEXT.pop();
     }
 
     public static void setup(AbstractClientEntity entity) {
-        if (!enabled() || WALK_CONTEXT.isEmpty() || !(entity instanceof PixelmonEntity)) return;
-        if (WALK_CONTEXT.peek()) walkSetup++;
-        else if (entity.getCurrentAnimation() == AnimationType.IDLE) idleSetup++;
+        if (!ENABLED || !measuring || CONTEXT.isEmpty() || !(entity instanceof PixelmonEntity)) return;
+        Context c = CONTEXT.peek();
+        if (c.worldRender() && c.bucket() >= 0) setups[c.bucket()]++;
     }
 
     public static void reset() {
-        if (enabled() && !WALK_CONTEXT.isEmpty() && WALK_CONTEXT.peek()) walkReset++;
+        if (!ENABLED || !measuring || CONTEXT.isEmpty()) return;
+        Context c = CONTEXT.peek();
+        if (c.worldRender() && c.bucket() >= 0) resets[c.bucket()]++;
     }
 
     public static void radius(AbstractClientEntity entity, float value) {
-        if (!enabled() || !(entity instanceof PixelmonEntity)
-                || ShadowRenderingState.areShadowsCurrentlyBeingRendered()) return;
-        if (value == 0.0f) groundZero++;
-        else if (value > 0.0f) groundPositive++;
+        if (!ENABLED || !measuring || !worldRender() || !(entity instanceof PixelmonEntity)) return;
+        Context c = classify(entity, ShadowRenderingState.areShadowsCurrentlyBeingRendered(), true);
+        if (c.bucket() < 0) return;
+        rendererReturns[c.bucket()]++;
+        if (value == 0.0f) groundZero[c.bucket()]++;
+        else if (value > 0.0f) groundPositive[c.bucket()]++;
     }
 
     @SubscribeEvent
     public static void living(RenderLivingEvent.Pre<?, ?> event) {
-        if (!enabled()) return;
+        if (!ENABLED || !measuring || !worldRender()) return;
         boolean shadow = ShadowRenderingState.areShadowsCurrentlyBeingRendered();
         if (event.getEntity() instanceof PixelmonEntity) {
-            if (shadow) pokemonShadow++;
-            else pokemonMain++;
+            if (shadow) pokemonShadow++; else pokemonMain++;
         } else {
-            if (shadow) otherShadow++;
-            else otherMain++;
+            if (shadow) otherShadow++; else otherMain++;
         }
     }
 
     @SubscribeEvent
     public static void frame(TickEvent.RenderTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !enabled()) return;
-        Minecraft client = Minecraft.m_91087_();
-        if (client.f_91073_ == null || client.f_91074_ == null) return;
+        if (!ENABLED || interrupted || event.phase != TickEvent.Phase.END) return;
         long now = System.nanoTime();
-        if (firstFrame == 0) firstFrame = now;
-        if (lastFrame != 0 && FRAME_MS.size() < 3600) FRAME_MS.add((now - lastFrame) / 1_000_000.0);
-        lastFrame = now;
-        if (now - lastWrite >= 10_000_000_000L) {
-            lastWrite = now;
-            persist(now);
+        if (!activeWorld()) {
+            if (worldStart != 0 && !completed) {
+                interrupted = true; measuring = false; persist("interrupted", now);
+            }
+            lastFrame = 0;
+            clearFrameObservations();
+            return;
         }
-        if (screenshots == 0 && now - firstFrame >= 40_000_000_000L && pokemonMain > 0) {
-            screenshots++;
-            Screenshot.m_92295_(FMLPaths.GAMEDIR.get().toFile(),
-                    "psa-fps-qa-" + RUN + ".png", client.m_91385_(), ignored -> {});
+        frameIndex++;
+        if (worldStart == 0) {
+            worldStart = now;
+            collectRunConditions();
+            persist("warming", now);
+        }
+        if (!measuring && !completed && now - worldStart >= WARMUP_NS) {
+            measuring = true; sampleStart = now; sampleEnd = now + SAMPLE_NS;
+            sampleStartedUtc = Instant.now().toString();
+            shaderStart = IrisApi.getInstance().isShaderPackInUse();
+            lastFrame = 0; lastWrite = now;
+            clearFrameObservations();
+            return; // The warm-up frame is outside the measurement window.
+        }
+        if (measuring) {
+            if (localBattle()) localBattleFrames++;
+            if (spectating()) spectatingFrames++;
+            if (sawEntityBattle) entityBattleFrames++;
+            if (sawFieldMain) fieldRenderFrames++;
+            if (sawBattleMain) battleRenderFrames++;
+            recordPhase(spectating() ? "spectating" : localBattle() ? "local_battle"
+                    : sawEntityBattle ? "entity_battle" : sawFieldMain ? "field" : "no_pokemon", now);
+            if (lastFrame != 0) {
+                if (FRAME_MS.size() < 30000) FRAME_MS.add((now - lastFrame) / 1_000_000.0);
+                else intervalsTruncated = true;
+            }
+            frameCount++; lastFrame = now;
+            if (now - lastWrite >= 10_000_000_000L) {
+                lastWrite = now; persist("recording", now);
+                lastFrame = 0; // Exclude the JSON write from frame-time intervals.
+                excludedAfterWrite++;
+            }
+            if (now >= sampleEnd) {
+                measuring = false; completed = true;
+                sampleEndedUtc = Instant.now().toString();
+                shaderEnd = IrisApi.getInstance().isShaderPackInUse();
+                persist("complete", now);
+            }
+        }
+        clearFrameObservations();
+        // Screenshot evidence needs a field Pokemon rendered in the recent
+        // main world pass; a cumulative hit or GUI model is insufficient.
+        if (completed && !screenshotRequested && worldRender()
+                && frameIndex - lastFieldFrame <= 2) {
+            screenshotRequested = true;
+            try {
+                Screenshot.m_92295_(ROOT.toFile(), SCREENSHOT.getFileName().toString(),
+                        Minecraft.m_91087_().m_91385_(), message -> {
+                            screenshotCallback = true;
+                            screenshotMessage = message.getString();
+                            try { screenshotSaved = Files.isRegularFile(SCREENSHOT)
+                                    && Files.size(SCREENSHOT) > 0; }
+                            catch (Exception failure) { screenshotMessage += " / " + failure; }
+                            if (screenshotSaved) screenshotSha = sha(SCREENSHOT);
+                            persist("complete", System.nanoTime());
+                        });
+            } catch (Exception failure) {
+                screenshotMessage = "request_error:" + failure.getClass().getSimpleName();
+                persist("complete", System.nanoTime());
+            }
         }
     }
 
-    private static void persist(long now) {
+    private static void clearFrameObservations() {
+        sawFieldMain = false;
+        sawBattleMain = false;
+        sawEntityBattle = false;
+    }
+
+    private static void recordPhase(String phase, long now) {
+        if (phase.equals(lastPhase)) return;
+        JsonObject entry = new JsonObject();
+        entry.addProperty("seconds_from_sample_start", (now - sampleStart) / 1e9);
+        entry.addProperty("state", phase);
+        phaseTransitions.add(entry);
+        if (phase.equals("field")) {
+            if (sawBattleAfterField) fieldBattleFieldObserved = true;
+            sawFieldPhase = true;
+        } else if (!phase.equals("no_pokemon") && sawFieldPhase) sawBattleAfterField = true;
+        lastPhase = phase;
+    }
+
+    private static Path modPath(String id) {
+        var info = ModList.get().getModFileById(id);
+        return info == null ? null : info.getFile().getFilePath();
+    }
+
+    private static void collectRunConditions() {
+        worldStartedUtc = Instant.now().toString();
+        addonLoaded = ModList.get().isLoaded("psapixelmonfieldvisuals");
+        Path addon = modPath("psapixelmonfieldvisuals");
+        Path probe = modPath("psapixelmonfpsprobe");
+        addonFile = addon == null ? "missing" : addon.getFileName().toString();
+        probeFile = probe == null ? "missing" : probe.getFileName().toString();
+        addonSha = sha(addon);
+        probeSha = sha(probe);
+        optionsSha = sha(ROOT.resolve("options.txt"));
+        oculusSha = sha(ROOT.resolve("config/oculus.properties"));
+        Minecraft client = Minecraft.m_91087_();
+        windowWidth = client.m_91268_().m_85445_();
+        windowHeight = client.m_91268_().m_85446_();
         try {
-            Path folder = FMLPaths.GAMEDIR.get().resolve("psa-validation");
-            Files.createDirectories(folder);
-            var sorted = new ArrayList<>(FRAME_MS);
-            Collections.sort(sorted);
-            String data = "{\"run\":\"" + RUN + "\",\"seconds\":" + (now - firstFrame) / 1e9
-                    + ",\"frames\":" + sorted.size() + ",\"p50_ms\":" + percentile(sorted, .50)
-                    + ",\"p95_ms\":" + percentile(sorted, .95) + ",\"p99_ms\":" + percentile(sorted, .99)
-                    + ",\"walk_layers\":" + walkLayers + ",\"walk_setup\":" + walkSetup
-                    + ",\"walk_reset\":" + walkReset + ",\"battle_walk_layers\":" + battleWalkLayers
-                    + ",\"idle_layers\":" + idleLayers + ",\"idle_setup\":" + idleSetup
-                    + ",\"pokemon_main\":" + pokemonMain + ",\"pokemon_shadow\":" + pokemonShadow
-                    + ",\"other_main\":" + otherMain + ",\"other_shadow\":" + otherShadow
-                    + ",\"ground_zero\":" + groundZero + ",\"ground_positive\":" + groundPositive
-                    + ",\"screenshots_requested\":" + screenshots + "}\n";
-            Path result = folder.resolve("pixelmon-fps-" + RUN + ".json");
+            for (String line : Files.readAllLines(ROOT.resolve("options.txt"))) {
+                int colon = line.indexOf(':');
+                if (colon > 0 && OPTION_KEYS.contains(line.substring(0, colon)))
+                    options.addProperty(line.substring(0, colon), line.substring(colon + 1));
+            }
+        } catch (Exception failure) {
+            options.addProperty("read_error", failure.getClass().getSimpleName());
+        }
+    }
+
+    private static String sha(Path path) {
+        try {
+            if (path == null || !Files.isRegularFile(path)) return "missing";
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(Files.readAllBytes(path)));
+        } catch (Exception failure) { return "error:" + failure.getClass().getSimpleName(); }
+    }
+
+    private static void persist(String status, long now) {
+        try {
+            Path folder = ROOT.resolve("psa-validation"); Files.createDirectories(folder);
+            var sorted = new ArrayList<>(FRAME_MS); Collections.sort(sorted);
+            JsonObject result = new JsonObject();
+            result.addProperty("schema", "psa-pixelmon-fps-probe-v2");
+            result.addProperty("run", RUN.toString()); result.addProperty("status", status);
+            result.addProperty("opted_in_at_class_load", ENABLED);
+            result.addProperty("world_started_at_utc", worldStartedUtc);
+            result.addProperty("sample_started_at_utc", sampleStartedUtc);
+            result.addProperty("sample_ended_at_utc", sampleEndedUtc);
+            result.addProperty("warmup_seconds", 30); result.addProperty("sample_target_seconds", 60);
+            result.addProperty("sample_elapsed_seconds", sampleStart == 0 ? 0
+                    : (Math.min(now, sampleEnd) - sampleStart) / 1e9);
+            result.addProperty("sample_complete", completed);
+            result.addProperty("sample_interrupted", interrupted);
+            result.addProperty("frames", frameCount); result.addProperty("intervals", sorted.size());
+            result.addProperty("intervals_truncated", intervalsTruncated);
+            result.addProperty("intervals_excluded_after_json_write", excludedAfterWrite);
+            result.addProperty("p50_ms", percentile(sorted, .50));
+            result.addProperty("p95_ms", percentile(sorted, .95));
+            result.addProperty("p99_ms", percentile(sorted, .99));
+            result.addProperty("addon_loaded", addonLoaded); result.addProperty("addon_file", addonFile);
+            result.addProperty("addon_sha256", addonSha);
+            result.addProperty("probe_file", probeFile); result.addProperty("probe_sha256", probeSha);
+            result.addProperty("options_sha256", optionsSha);
+            result.addProperty("oculus_config_sha256", oculusSha);
+            result.addProperty("window_width", windowWidth); result.addProperty("window_height", windowHeight);
+            result.add("options", options);
+            result.addProperty("shader_at_sample_start", shaderStart);
+            result.addProperty("shader_at_sample_end", shaderEnd);
+            result.addProperty("field_render_frames", fieldRenderFrames);
+            result.addProperty("battle_render_frames", battleRenderFrames);
+            result.addProperty("local_battle_frames", localBattleFrames);
+            result.addProperty("spectating_frames", spectatingFrames);
+            result.addProperty("entity_battle_frames", entityBattleFrames);
+            result.addProperty("field_battle_field_observed", fieldBattleFieldObserved);
+            result.add("phase_transitions", phaseTransitions);
+            result.add("field_main", bucketJson(0)); result.add("field_shadow", bucketJson(1));
+            result.add("battle_main", bucketJson(2)); result.add("battle_shadow", bucketJson(3));
+            result.addProperty("field_walk_main_layers", fieldWalkMain);
+            result.addProperty("field_idle_main_layers", fieldIdleMain);
+            result.addProperty("field_other_main_layers", fieldOtherMain);
+            result.addProperty("local_battle_main_layers", localBattleLayersMain);
+            result.addProperty("spectating_main_layers", spectatingLayersMain);
+            result.addProperty("entity_battle_main_layers", entityBattleLayersMain);
+            result.addProperty("pokemon_main", pokemonMain); result.addProperty("pokemon_shadow", pokemonShadow);
+            result.addProperty("other_main", otherMain); result.addProperty("other_shadow", otherShadow);
+            result.addProperty("context_underflow", contextUnderflow);
+            result.addProperty("screenshot_requested", screenshotRequested);
+            result.addProperty("screenshot_callback_received", screenshotCallback);
+            result.addProperty("screenshot_saved", screenshotSaved);
+            result.addProperty("screenshot_file", SCREENSHOT.getFileName().toString());
+            result.addProperty("screenshot_message", screenshotMessage);
+            result.addProperty("screenshot_sha256", screenshotSha);
+            Path target = folder.resolve("pixelmon-fps-" + RUN + ".json");
             Path temporary = Files.createTempFile(folder, "pixelmon-fps-", ".tmp");
             try {
-                Files.writeString(temporary, data);
-                Files.move(temporary, result, StandardCopyOption.REPLACE_EXISTING,
+                Files.writeString(temporary, result + "\n");
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING,
                         StandardCopyOption.ATOMIC_MOVE);
             } finally { Files.deleteIfExists(temporary); }
-        } catch (Exception error) {
-            System.err.println("PSA_FPS_PROBE_WRITE_FAILED " + error.getClass().getName());
+        } catch (Exception failure) {
+            System.err.println("PSA_FPS_PROBE_WRITE_FAILED " + failure.getClass().getName());
         }
+    }
+
+    private static JsonObject bucketJson(int index) {
+        JsonObject value = new JsonObject();
+        value.addProperty("layers", layers[index]);
+        value.addProperty("setup", setups[index]);
+        value.addProperty("reset", resets[index]);
+        value.addProperty("renderer_returns", rendererReturns[index]);
+        value.addProperty("ground_radius_zero", groundZero[index]);
+        value.addProperty("ground_radius_positive", groundPositive[index]);
+        return value;
     }
 
     private static double percentile(ArrayList<Double> sorted, double fraction) {
