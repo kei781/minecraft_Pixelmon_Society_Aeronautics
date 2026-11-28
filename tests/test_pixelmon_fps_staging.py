@@ -184,21 +184,23 @@ class ClientInstallFailureTests(unittest.TestCase):
             addon = root / client.ADDON[0]
             addon.write_bytes(b"candidate")
             receipt = root / client.RECEIPT
-            write = Path.write_text
+            write = Path.write_bytes
 
-            def fail_receipt(path, *args, **kwargs):
-                if path == receipt:
+            def fail_receipt(path, payload):
+                if path.name.startswith(".psa-fps-receipt-"):
+                    write(path, payload[:10])
                     raise OSError("receipt disk failure")
-                return write(path, *args, **kwargs)
+                return write(path, payload)
 
             with (patch.object(client, "ADDON", (client.ADDON[0], sha(b"candidate"))),
                   patch.object(client, "verify_game", return_value=["original.jar"]),
-                  patch.object(Path, "write_text", fail_receipt)):
+                  patch.object(Path, "write_bytes", fail_receipt)):
                 with self.assertRaises(OSError):
                     client.install(root, addon)
             self.assertEqual(original.read_bytes(), b"original")
             self.assertFalse((root / "mods" / client.ADDON[0]).exists())
             self.assertFalse(receipt.exists())
+            self.assertFalse(list(root.glob(".psa-fps-receipt-*")))
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@ restart the instance. Leave all original v22 files and settings alone.
 The add-on keeps Pixelmon movement and battle logic. Field Pokemon use a still
 bind pose without animation calculations or Pokemon ground/Oculus shader shadows.
 Animations and both kinds of Pokemon shadow return during a local battle or
-spectating; known per-Pokemon battle state also restores them. It does not
+spectating; known per-Pokemon battle state also restores them. Pokemon previews
+outside the world render pass retain their original animations. It does not
 change the server's ambient cry rate; that is a separate server add-on.
 
 This is a candidate: in-world Pokemon appearance, flight/swim bind poses,

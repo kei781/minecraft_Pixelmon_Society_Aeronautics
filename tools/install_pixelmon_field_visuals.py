@@ -13,7 +13,7 @@ PIXELMON = ("Pixelmon-1.20.1-9.2.3-universal.jar",
 RENDER = ("PSA-Pixelmon-Render-Compat-0.2.0.jar",
           "61ecf134a3cec353171d31eb076e650512bbf6ae6b21f92a24976b968e028997")
 ADDON = ("PSA-Pixelmon-Field-Visuals-0.2.0.jar",
-         "a8d7ad10689c5202b55bf3986aa01453229c68b3e95a9cb3775e2ec9ea2c4ec0")
+         "9072e28f36e5ee9de8905cbbd71011b0311d5df2f6ab26e8514bd943f0b0f611")
 RECEIPT = ".psa-pixelmon-field-visuals-install.json"
 MANIFEST_SHA256 = "f1bf4434e2baa5d6940c3cefc172c9c6d6fd33b1b449fe5d1d36a291ed890316"
 
@@ -80,18 +80,25 @@ def install(game, addon):
         with addon.open("rb") as source:
             shutil.copyfileobj(source, tmp)
     linked = False
+    temp_receipt = None
     try:
         if digest(temp) != ADDON[1]:
             raise ValueError("Copied add-on differs")
+        fd, receipt_name = tempfile.mkstemp(dir=game, prefix=".psa-fps-receipt-")
+        os.close(fd)
+        temp_receipt = Path(receipt_name)
+        temp_receipt.write_bytes((json.dumps(original, indent=2) + "\n").encode("utf-8"))
         os.link(temp, dest)  # Never overwrite an existing mod.
         linked = True
-        receipt.write_text(json.dumps(original, indent=2) + "\n", encoding="utf-8")
+        os.link(temp_receipt, receipt)  # Publish a complete receipt without replacement.
     except BaseException:
         if linked and dest.is_file() and not dest.is_symlink() and digest(dest) == ADDON[1]:
             dest.unlink()
         raise
     finally:
         temp.unlink(missing_ok=True)
+        if temp_receipt is not None:
+            temp_receipt.unlink(missing_ok=True)
     print("Installed one client add-on; 356 original JARs preserved. Restart Minecraft.")
 
 
