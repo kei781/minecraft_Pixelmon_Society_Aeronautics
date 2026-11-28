@@ -18,6 +18,8 @@ CASES={'original_enchants_damage_lore_roundtrip','empty_tag_roundtrip',
        'disconnected_toss_fallback_unchanged','death_pending_drop_and_actual_respawn',
        'death_keep_inventory_preserved','death_cursor_drop_after_actual_respawn',
        'death_vanishing_escrow_matches_inventory'}
+TRASH_CASES={'trash_slot_delete_locked','trash_slot_cursor_left_locked','trash_slot_cursor_right_locked',
+             'trash_slot_unlock_delete_unchanged','trash_slot_unlock_cursor_unchanged'}
 
 
 def run(args):
@@ -27,12 +29,14 @@ def run(args):
     if 'eula=true' not in (out/'eula.txt').read_text():raise ValueError('Existing accepted EULA template required')
     (out/'mods').mkdir()
     profile_count=0
+    trash_installed=False
     if args.mod_manifest:
         manifest=json.loads(args.mod_manifest.read_text())
         for name,source in manifest.items():
             if Path(name).name!=name or not name.endswith('.jar'):raise ValueError('Invalid mod file name')
             shutil.copy2(source,out/'mods'/name)
         profile_count=len(manifest)
+        trash_installed=any(name.startswith('trashslot-') for name in manifest)
     if args.profile:
         for name in ('config','kubejs','defaultconfigs'):
             if (args.profile/name).is_dir():shutil.copytree(args.profile/name,out/name)
@@ -57,7 +61,9 @@ def run(args):
              'probe_sha256':hashlib.sha256(args.probe.read_bytes()).hexdigest(),'native_results':data}
     (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print(json.dumps(receipt,ensure_ascii=False))
-    if result.returncode or data.get('success') is not True or any(data.get(c)!='PASS' for c in CASES):
+    expected=CASES | (TRASH_CASES if trash_installed else set())
+    if (result.returncode or data.get('success') is not True
+            or data.get('trashslot_present')!=trash_installed or any(data.get(c)!='PASS' for c in expected)):
         raise RuntimeError('Native item lock verification failed')
 
 

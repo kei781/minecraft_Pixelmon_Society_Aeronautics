@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.psa.itemlock.mixin",
   "compatibilityLevel": "JAVA_17",
-  "server": ["SelectedDropMixin", "ContainerDropMixin"],
+  "server": ["SelectedDropMixin", "ContainerDropMixin", "TrashDeleteMixin", "TrashCursorMixin"],
   "injectors": {"defaultRequire": 1}
 }

@@ -1,6 +1,7 @@
 package dev.psa.itemlock;
 
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.logging.LogUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -100,6 +101,28 @@ public final class ItemLock {
         player.displayClientMessage(
                 Component.literal("잠긴 아이템입니다. /itemlock 으로 해제하세요.")
                         .withStyle(ChatFormatting.GOLD), true);
+    }
+
+    /** Keep TrashSlot's separate client preview consistent after refusing a click.
+     * Reflection isolates this optional integration: basic Forge needs neither mod.
+     */
+    public static boolean syncTrashSlot(ServerPlayer player) {
+        try {
+            Object trash = Class.forName("net.blay09.mods.trashslot.TrashHelper")
+                    .getMethod("getTrashItem", Player.class).invoke(null, player);
+            Object packet = Class.forName("net.blay09.mods.trashslot.network.MessageTrashSlotContent")
+                    .getConstructor(ItemStack.class).newInstance(trash);
+            Object networking = Class.forName("net.blay09.mods.balm.api.Balm")
+                    .getMethod("getNetworking").invoke(null);
+            Class.forName("net.blay09.mods.balm.api.network.BalmNetworking")
+                    .getMethod("sendTo", Player.class, Object.class).invoke(networking, player, packet);
+            return true;
+        } catch (ReflectiveOperationException error) {
+            // Protection has already canceled extraction. A sync failure must
+            // never fall through into deleting the locked item.
+            LogUtils.getLogger().error("Unable to synchronize optional TrashSlot preview", error);
+            return false;
+        }
     }
 
     @SubscribeEvent

@@ -40,6 +40,7 @@ import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.ModList;
 
 /** Actual transformed Forge player/menu calls in an isolated, opt-in dedicated server. */
 @Mod("psa_item_lock_test")
@@ -362,7 +363,63 @@ public final class ItemLockProbe {
                     "death_cursor_drop_after_actual_respawn","death_vanishing_escrow_matches_inventory"};
             results.put(names[scenario],"PASS");
             if(scenario<3) deathCheck(server,scenario+1);
-            else { level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false,server);reset(); }
+            else { level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false,server);reset();trashChecks(); }
         });
+    }
+
+    private static Object trashCall(String className,String method,Class<?>[] types,Object... args) {
+        try {
+            var target=Class.forName("net.blay09.mods.trashslot."+className).getDeclaredMethod(method,types);
+            target.setAccessible(true);return target.invoke(null,args);
+        } catch(ReflectiveOperationException ex) { throw new AssertionError("Native TrashSlot call failed",ex); }
+    }
+
+    private void setTrash(ItemStack stack) {
+        trashCall("TrashHelper","setTrashItem",new Class<?>[]{net.minecraft.world.entity.player.Player.class,ItemStack.class},player,stack);
+    }
+    private ItemStack getTrash() {
+        return (ItemStack)trashCall("TrashHelper","getTrashItem",new Class<?>[]{net.minecraft.world.entity.player.Player.class},player);
+    }
+    private boolean deleteTrashSlot(int index) {
+        return (Boolean)trashCall("network.MessageDeleteFromSlot","attemptDeleteFromSlot",
+                new Class<?>[]{net.minecraft.world.entity.player.Player.class,net.minecraft.world.inventory.AbstractContainerMenu.class,int.class},
+                player,player.containerMenu,menuSlot(index));
+    }
+    private void clickTrash(boolean right) {
+        try {
+            Class<?> type=Class.forName("net.blay09.mods.trashslot.network.MessageTrashSlotClick");
+            Object message=type.getConstructor(ItemStack.class,boolean.class)
+                    .newInstance(player.containerMenu.getCarried().copy(),right);
+            type.getMethod("handle",ServerPlayer.class,type).invoke(null,player,message);
+        } catch(ReflectiveOperationException ex) { throw new AssertionError("Native TrashSlot click failed",ex); }
+    }
+    private void trashChecks() {
+        boolean installed=ModList.get().isLoaded("trashslot");results.put("trashslot_present",installed);
+        if(!installed) return;
+        test("trash_slot_delete_locked",() -> {
+            reset();setTrash(new ItemStack(Items.STONE,4));player.getInventory().setItem(10,locked(8));
+            check(!deleteTrashSlot(10) && player.getInventory().getItem(10).getCount()==8
+                    && getTrash().is(Items.STONE) && getTrash().getCount()==4,"trash deletion consumed locked slot");
+        });
+        for(boolean right:new boolean[]{false,true}) test("trash_slot_cursor_"+(right?"right":"left")+"_locked",() -> {
+            reset();setTrash(new ItemStack(Items.STONE,4));player.containerMenu.setCarried(locked(8));
+            check(ItemLock.syncTrashSlot(player),"trash preview dispatch failed");clickTrash(right);
+            check(player.containerMenu.getCarried().getCount()==8 && ItemLock.isLocked(player.containerMenu.getCarried())
+                    && getTrash().is(Items.STONE) && getTrash().getCount()==4 && ItemLock.stored(player).isEmpty(),
+                    "trash cursor delete lost or duplicated item");
+        });
+        test("trash_slot_unlock_delete_unchanged",() -> {
+            reset();setTrash(ItemStack.EMPTY);ItemStack stack=locked(8);ItemLock.setLocked(stack,false);
+            player.getInventory().setItem(10,stack);
+            check(deleteTrashSlot(10) && player.getInventory().getItem(10).isEmpty()
+                    && getTrash().is(Items.COBBLESTONE) && getTrash().getCount()==8,"unlocked trash slot changed");
+        });
+        test("trash_slot_unlock_cursor_unchanged",() -> {
+            reset();setTrash(ItemStack.EMPTY);ItemStack stack=locked(8);ItemLock.setLocked(stack,false);
+            player.containerMenu.setCarried(stack);clickTrash(false);
+            check(player.containerMenu.getCarried().isEmpty() && getTrash().is(Items.COBBLESTONE)
+                    && getTrash().getCount()==8,"unlocked trash cursor changed");
+        });
+        reset();setTrash(ItemStack.EMPTY);
     }
 }
