@@ -17,12 +17,13 @@ import java.util.concurrent.Executor;
 /** Native screen actions limited to the marked, localhost-only Pixelmon QA game. */
 public final class PixelmonQaUi {
     private static boolean allowed(String action) {
-        return action.equals("pause") || action.matches("click-[0-9]{1,4}-[0-9]{1,4}");
+        return action.equals("pause") || action.equals("config-escape")
+                || action.matches("click-[0-9]{1,4}-[0-9]{1,4}");
     }
 
     public static void main(String[] args) throws Exception {
         if (args.length != 2 || !args[0].matches("[1-9][0-9]*") || !allowed(args[1]))
-            throw new IllegalArgumentException("Usage: PixelmonQaUi <owned QA PID> <pause|click-X-Y>");
+            throw new IllegalArgumentException("Usage: PixelmonQaUi <owned QA PID> <pause|config-escape|click-X-Y>");
         UUID run = UUID.randomUUID();
         String jar = Path.of(PixelmonQaUi.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
         var vm = VirtualMachine.attach(args[0]);
@@ -70,6 +71,14 @@ public final class PixelmonQaUi {
                     Object pause = pauseType.getConstructor(boolean.class).newInstance(true);
                     minecraft.getMethod("m_91152_", screenType).invoke(client, pause);
                     write(folder, run, action, "pause_screen_requested", null);
+                } else if (action.equals("config-escape")) {
+                    if (screen == null || !screen.getClass().getName().equals(
+                            "dev.psa.pixelmonfps.client.FieldVisualConfigScreen"))
+                        throw new IllegalStateException("Field visual config screen required for Escape");
+                    boolean handled = (boolean) screen.getClass().getMethod("m_7933_",
+                            int.class, int.class, int.class).invoke(screen, 256, 0, 0);
+                    if (!handled) throw new IllegalStateException("Config screen did not handle Escape");
+                    write(folder, run, action, "native_config_escape_requested", null);
                 } else {
                     if (screen == null) throw new IllegalStateException("Allowed QA screen required");
                     String name = screen.getClass().getName();
