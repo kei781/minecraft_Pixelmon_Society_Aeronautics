@@ -2,21 +2,25 @@
 
 ## 적용 범위
 
-v22 클라이언트에는 `PSA-Pixelmon-Field-Visuals-0.1.0.jar` 하나를 추가한다. 기존
+v22 클라이언트에는 `PSA-Pixelmon-Field-Visuals-0.2.0.jar` 하나를 추가한다. 기존
 `PSA-Pixelmon-Render-Compat-0.2.0.jar`와 `graphics.yml`은 바꾸지 않는다.
-Pixelmon 9.2.3의 `PokemonShimLayer.renderPixelmon`에서 일반 `WALK` 상태인
-`PixelmonEntity`가 로컬 전투·관전 중이 아니고 `battleController`가 없으면 기존
-비애니메이션 분기로 보낸다. 이 분기는 bind pose 정점을 복원하고
+Pixelmon 9.2.3의 `PokemonShimLayer.renderPixelmon`에서 `PixelmonEntity`가
+로컬 전투·관전 중이 아니고 `battleController`가 없으면 애니메이션 종류에
+관계없이 기존 비애니메이션 분기로 보낸다. 이 분기는 bind pose 정점을 복원하고
 `PixelmonModelSmd.setupForRender` → `updateAnimation` →
-`ValveStudioModel.animate`를 건너뛴다. `IDLE`, `FLY`, `SWIM`, 명시적 공격 및
-기타 애니메이션 상태는 그대로다. 이동 AI와 서버 엔티티 위치는 변경하지 않는다.
+`ValveStudioModel.animate`를 건너뛴다. 필드의 `IDLE`, `WALK`, `FLY`, `SWIM`
+및 기타 애니메이션이 정지한다. 로컬 전투·관전이나 확인 가능한 개별 포켓몬
+전투에서는 원래 애니메이션을 복구한다. 이동 AI와 서버 엔티티 위치는 변경하지
+않는다. 비행·수영 포켓몬은 움직이면서 정적인 bind pose로 보일 수 있다.
 다른 플레이어의 근처 전투는 클라이언트에 동기화된 전투 여부를 항상 확인할 수 없어,
-그 포켓몬의 `WALK` 포즈도 정지할 수 있다. 전투 로직과 공격 상태는 바꾸지 않는다.
+그 포켓몬의 필드 포즈도 정지할 수 있다. 전투 로직은 바꾸지 않는다.
 
-`AbstractPokemonRenderer`가 쓰는 Pokémon ground shadow radius 두 곳을 0으로
-고정한다. Pokémon의 투명도 필드는 건드리지 않는다. Oculus 1.8.0이
+필드에서는 `AbstractPokemonRenderer`가 쓰는 Pokémon ground shadow radius
+두 곳을 0으로 고정한다. Pokémon의 투명도 필드는 건드리지 않는다. Oculus 1.8.0이
 `ShadowRenderer.ACTIVE`로 표시하는 shader shadow-map pass에서는
-`PixelmonEntity` 렌더만 건너뛴다. 메인 패스와 다른 엔티티의 그림자는 유지한다.
+필드 `PixelmonEntity` 렌더만 건너뛴다. 로컬 전투·관전이나 확인 가능한 개별
+포켓몬 전투에서는 두 그림자를 모두 복구한다. 메인 패스와 다른 엔티티의
+그림자는 유지한다.
 이 shader 경로는 기존 Oculus가 설치된 v22에만 맞으며 실제 셰이더 화면 확인이
 필요하다.
 
@@ -56,15 +60,15 @@ Forge 1.20.1의 `displayTest` 규칙에 맞춰 서버 JAR은
 그러므로 추가 JAR이 없는 기존 v22 클라이언트와 서버의 모드 목록 호환을
 의도한다. 실제 양쪽 접속 핸드셰이크는 아직 실행하지 않았다.
 
-실제 월드, 전투 복귀, bind pose, 셰이더 화면과 FPS의 실행 검사는
-**아직 하지 않았다**. WALK의 bone 계산은 줄지만
+0.2.0의 실제 월드, 전투 복귀, bind pose, 셰이더 화면과 FPS의 실행 검사는
+**아직 하지 않았다**. 필드 bone 계산은 줄지만
 `SmdModel.buildVBO` 정점 제출은 매 프레임 남는다. 성능 향상 수치를 주장하지
 않는다. 실제 v22 Windows 인스턴스의 반복 A/B에서 화면·프레임 시간을 확인해야
 기본 배포로 승격할 수 있다.
 
 ## 설치·복원
 
-일반 플레이어에게는 `PSA-v22-Pixelmon-Field-Visuals-Candidate-0.1.0.zip`을
+일반 플레이어에게는 `PSA-v22-Pixelmon-Field-Visuals-Candidate-0.2.0.zip`을
 제공한다. 안의 JAR 하나를 종료된 v22 Prism 인스턴스 `minecraft/mods`에
 복사하고 되돌릴 때 같은 JAR만 제거한다. ZIP의 README에 적힌 v22 대상과
 미검증 범위를 확인한다. Python은 일반 플레이어에게 필요하지 않다.
@@ -77,7 +81,7 @@ Forge 1.20.1의 `displayTest` 규칙에 맞춰 서버 JAR은
 ```sh
 python3 tools/install_pixelmon_field_visuals.py \
   --game-dir /path/to/Prism/instances/PSA-v22/minecraft \
-  --install dist/PSA-Pixelmon-Field-Visuals-0.1.0.jar
+  --install dist/PSA-Pixelmon-Field-Visuals-0.2.0.jar
 python3 tools/install_pixelmon_field_visuals.py \
   --game-dir /path/to/Prism/instances/PSA-v22/minecraft --rollback
 ```

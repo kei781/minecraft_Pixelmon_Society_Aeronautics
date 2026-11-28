@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.psa.pixelmonfps.client.mixin",
   "compatibilityLevel": "JAVA_17",
-  "client": ["FieldWalkMixin", "PokemonShadowMixin"],
+  "client": ["FieldAnimationMixin", "PokemonShadowMixin"],
   "injectors": {"defaultRequire": 1}
 }

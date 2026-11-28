@@ -5,6 +5,7 @@ import com.pixelmonmod.pixelmon.client.render.entity.renderers.AbstractPokemonRe
 import com.pixelmonmod.pixelmon.entities.pixelmon.AbstractClientEntity;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.psa.pixelmonfps.client.PixelmonFieldVisuals;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -19,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = AbstractPokemonRenderer.class, remap = false)
 public abstract class PokemonShadowMixin extends MobRenderer<AbstractClientEntity, PixelmonModelBase<AbstractClientEntity>> {
-    @Unique private boolean psa$renderPokemon;
+    @Unique private boolean psa$hidePokemonShadow;
 
     protected PokemonShadowMixin(EntityRendererProvider.Context context,
             PixelmonModelBase<AbstractClientEntity> model, float radius) {
@@ -30,8 +31,9 @@ public abstract class PokemonShadowMixin extends MobRenderer<AbstractClientEntit
             at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void psa$skipPokemonShaderShadow(AbstractClientEntity entity, float yaw, float partialTick,
             PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo info) {
-        this.psa$renderPokemon = entity instanceof PixelmonEntity;
-        if (this.psa$renderPokemon && ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
+        this.psa$hidePokemonShadow = entity instanceof PixelmonEntity
+                && !PixelmonFieldVisuals.battleVisuals(entity);
+        if (this.psa$hidePokemonShadow && ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
             this.f_114477_ = 0.0f;
             info.cancel();
         }
@@ -41,6 +43,6 @@ public abstract class PokemonShadowMixin extends MobRenderer<AbstractClientEntit
             at = @At(value = "FIELD", target = "Lcom/pixelmonmod/pixelmon/client/render/entity/renderers/AbstractPokemonRenderer;f_114477_:F",
                     opcode = Opcodes.PUTFIELD), require = 2, allow = 2)
     private void psa$removeGroundShadow(AbstractPokemonRenderer<?> renderer, float radius) {
-        this.f_114477_ = this.psa$renderPokemon ? 0.0f : radius;
+        this.f_114477_ = this.psa$hidePokemonShadow ? 0.0f : radius;
     }
 }

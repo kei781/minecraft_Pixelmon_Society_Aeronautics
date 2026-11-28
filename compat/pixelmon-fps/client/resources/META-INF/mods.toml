@@ -3,10 +3,10 @@ loaderVersion="[47,)"
 license="MIT"
 [[mods]]
 modId="psapixelmonfieldvisuals"
-version="0.1.0"
+version="0.2.0"
 displayName="PSA Pixelmon field visuals"
 displayTest="IGNORE_ALL_VERSION"
-description="Skips Pixelmon field walk skinning and suppresses Pokemon blob and Oculus shader shadows."
+description="Renders field Pokemon in bind pose without shadows; restores animations and shadows in battles."
 [[dependencies.psapixelmonfieldvisuals]]
 modId="minecraft"
 mandatory=true

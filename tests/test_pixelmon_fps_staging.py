@@ -155,6 +155,26 @@ class ServerStageFailureTests(unittest.TestCase):
 
 
 class ClientInstallFailureTests(unittest.TestCase):
+    def test_destination_collision_preserves_other_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "mods").mkdir()
+            addon = root / client.ADDON[0]
+            addon.write_bytes(b"candidate")
+            dest = root / "mods" / client.ADDON[0]
+
+            def collide(_source, _destination):
+                dest.write_bytes(b"candidate")
+                raise FileExistsError("destination appeared")
+
+            with (patch.object(client, "ADDON", (client.ADDON[0], sha(b"candidate"))),
+                  patch.object(client, "verify_game", return_value=[]),
+                  patch.object(client.os, "link", side_effect=collide)):
+                with self.assertRaises(FileExistsError):
+                    client.install(root, addon)
+            self.assertEqual(dest.read_bytes(), b"candidate")
+            self.assertFalse((root / client.RECEIPT).exists())
+
     def test_receipt_write_failure_removes_only_new_addon(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -12,8 +12,8 @@ PIXELMON = ("Pixelmon-1.20.1-9.2.3-universal.jar",
             "8f2777f5a7cd2b5fc48ac3f5531d434af4120c7d40adc9929d5a3737c404246a")
 RENDER = ("PSA-Pixelmon-Render-Compat-0.2.0.jar",
           "61ecf134a3cec353171d31eb076e650512bbf6ae6b21f92a24976b968e028997")
-ADDON = ("PSA-Pixelmon-Field-Visuals-0.1.0.jar",
-         "a5eccd333e0942cef2fb72d2366caaef80c378c356e1fa3af0a42b418a1353ba")
+ADDON = ("PSA-Pixelmon-Field-Visuals-0.2.0.jar",
+         "a8d7ad10689c5202b55bf3986aa01453229c68b3e95a9cb3775e2ec9ea2c4ec0")
 RECEIPT = ".psa-pixelmon-field-visuals-install.json"
 MANIFEST_SHA256 = "f1bf4434e2baa5d6940c3cefc172c9c6d6fd33b1b449fe5d1d36a291ed890316"
 
@@ -79,13 +79,15 @@ def install(game, addon):
         temp = Path(tmp.name)
         with addon.open("rb") as source:
             shutil.copyfileobj(source, tmp)
+    linked = False
     try:
         if digest(temp) != ADDON[1]:
             raise ValueError("Copied add-on differs")
         os.link(temp, dest)  # Never overwrite an existing mod.
+        linked = True
         receipt.write_text(json.dumps(original, indent=2) + "\n", encoding="utf-8")
     except BaseException:
-        if dest.is_file() and not dest.is_symlink() and digest(dest) == ADDON[1]:
+        if linked and dest.is_file() and not dest.is_symlink() and digest(dest) == ADDON[1]:
             dest.unlink()
         raise
     finally:

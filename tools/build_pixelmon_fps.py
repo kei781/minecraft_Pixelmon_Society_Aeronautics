@@ -41,7 +41,7 @@ def build(libraries, pixelmon, oculus, java_home, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="psa-pixelmon-fps-build-") as scratch:
         for side, name, config in (
-            ("client", "PSA-Pixelmon-Field-Visuals-0.1.0.jar", "psa-pixelmon-field-visuals.mixins.json"),
+            ("client", "PSA-Pixelmon-Field-Visuals-0.2.0.jar", "psa-pixelmon-field-visuals.mixins.json"),
             ("server", "PSA-Pixelmon-Ambient-Cry-0.1.0.jar", "psa-pixelmon-ambient-cry.mixins.json"),
         ):
             classes = Path(scratch) / (side + "-classes")
