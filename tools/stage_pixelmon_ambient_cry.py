@@ -124,23 +124,47 @@ def apply(root, addon):
     stopped(root)
     backup = root / BACKUP
     backup.mkdir(mode=0o700)
+    mutation_started = False
     try:
         for name in BASE:
             shutil.copy2(root / name, backup / name)
-        shutil.copy2(addon, root / "mods" / NAME)
+            if digest(backup / name) != BASE[name]:
+                raise ValueError("Backup copy differs: " + name)
+        staged_hashes = {name: hashlib.sha256(data).hexdigest()
+                         for name, data in prepared.items()}
+        (backup / "staged-sha256.json").write_text(
+            json.dumps(staged_hashes, indent=2) + "\n")
+        with tempfile.NamedTemporaryFile(dir=root / "mods", prefix=".psa-fps-", delete=False) as tmp:
+            temp_addon = Path(tmp.name)
+            with addon.open("rb") as source:
+                shutil.copyfileobj(source, tmp)
+        try:
+            if digest(temp_addon) != ADDON_HASH:
+                raise ValueError("Copied add-on differs")
+            os.link(temp_addon, root / "mods" / NAME)
+            mutation_started = True
+        finally:
+            temp_addon.unlink(missing_ok=True)
         for name, data in prepared.items():
             atomic_write(root / name, data, mode=(root / name).stat().st_mode & 0o777)
         inventory(root, 316)
         current = json.loads((root / ".psa-forge-candidate.json").read_text())
         if current["pixelmon_ambient_cry_compatibility"] != DECLARATION:
             raise ValueError("Staged declaration differs")
-        (backup / "staged-sha256.json").write_text(json.dumps({n: digest(root / n) for n in BASE}, indent=2) + "\n")
     except BaseException:
-        for name in BASE:
-            saved = backup / name
-            if saved.is_file():
-                atomic_write(root / name, saved.read_bytes(), mode=saved.stat().st_mode & 0o777)
-        (root / "mods" / NAME).unlink(missing_ok=True)
+        if mutation_started:
+            try:
+                for name in BASE:
+                    saved = backup / name
+                    regular(saved)
+                    if digest(saved) != BASE[name]:
+                        raise ValueError("Cannot restore altered backup: " + name)
+                    atomic_write(root / name, saved.read_bytes(),
+                                 mode=saved.stat().st_mode & 0o777)
+                (root / "mods" / NAME).unlink(missing_ok=True)
+            except BaseException:
+                # Keep verified backups so the operator can retry rollback.
+                raise
         shutil.rmtree(backup)
         raise
     print("Staged 316th server add-on with pinned gate. Start only after coordination.")
@@ -151,20 +175,45 @@ def rollback(root):
     backup = root / BACKUP
     if backup.is_symlink() or not backup.is_dir():
         raise ValueError("Owned backup missing")
-    recorded = json.loads((backup / "staged-sha256.json").read_text())
+    receipt = backup / "staged-sha256.json"
+    regular(receipt)
+    recorded = json.loads(receipt.read_text())
+    if set(recorded) != set(BASE):
+        raise ValueError("Staged receipt changed")
     for name in BASE:
         regular(root / name)
         regular(backup / name)
-        if digest(root / name) != recorded[name] or digest(backup / name) != BASE[name]:
+        if (digest(root / name) not in (recorded[name], BASE[name])
+                or digest(backup / name) != BASE[name]):
             raise ValueError("Staged or backup files changed: " + name)
     addon = root / "mods" / NAME
-    regular(addon)
-    if digest(addon) != ADDON_HASH:
-        raise ValueError("Staged add-on changed")
-    inventory(root, 316)
+    if addon.exists() or addon.is_symlink():
+        regular(addon)
+        if digest(addon) != ADDON_HASH:
+            raise ValueError("Staged add-on changed")
+    # A previous rollback may have restored the checksum file or removed the
+    # add-on already. Validate all original mod JARs against the saved baseline.
+    baseline_checks = (backup / ".psa-mods.sha256").read_text().splitlines()
+    if len(baseline_checks) != 315:
+        raise ValueError("Saved mod inventory differs")
+    expected = {}
+    for line in baseline_checks:
+        wanted, sep, name = line.partition("  ")
+        if not sep or not name.startswith("mods/") or name in expected:
+            raise ValueError("Malformed saved mod inventory")
+        regular(root / name)
+        if digest(root / name) != wanted:
+            raise ValueError("Original mod changed: " + name)
+        expected[name] = wanted
+    actual = {"mods/" + p.name for p in (root / "mods").iterdir() if p.suffix == ".jar"}
+    if actual != set(expected) | ({"mods/" + NAME} if addon.exists() else set()):
+        raise ValueError("Mod JAR inventory differs from saved baseline")
     for name in BASE:
-        atomic_write(root / name, (backup / name).read_bytes(), mode=(backup / name).stat().st_mode & 0o777)
-    addon.unlink()
+        if digest(root / name) != BASE[name]:
+            atomic_write(root / name, (backup / name).read_bytes(),
+                         mode=(backup / name).stat().st_mode & 0o777)
+    if addon.exists():
+        addon.unlink()
     inventory(root, 315)
     shutil.rmtree(backup)
     print("Restored exact 315-mod item-lock baseline. Start only after coordination.")

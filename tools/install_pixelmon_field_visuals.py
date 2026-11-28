@@ -13,7 +13,7 @@ PIXELMON = ("Pixelmon-1.20.1-9.2.3-universal.jar",
 RENDER = ("PSA-Pixelmon-Render-Compat-0.2.0.jar",
           "61ecf134a3cec353171d31eb076e650512bbf6ae6b21f92a24976b968e028997")
 ADDON = ("PSA-Pixelmon-Field-Visuals-0.1.0.jar",
-         "7bb4ab11664d03c2b475a14bfa013f4da7a983ab2abe7c0c9ac924b560131304")
+         "a5eccd333e0942cef2fb72d2366caaef80c378c356e1fa3af0a42b418a1353ba")
 RECEIPT = ".psa-pixelmon-field-visuals-install.json"
 MANIFEST_SHA256 = "f1bf4434e2baa5d6940c3cefc172c9c6d6fd33b1b449fe5d1d36a291ed890316"
 
