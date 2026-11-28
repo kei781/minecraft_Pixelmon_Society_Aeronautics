@@ -6,6 +6,7 @@ import com.pixelmonmod.pixelmon.entities.pixelmon.AbstractClientEntity;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.psa.pixelmonfps.client.PixelmonFieldVisuals;
+import dev.psa.pixelmonfps.client.FieldVisualOptions;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -32,7 +33,8 @@ public abstract class PokemonShadowMixin extends MobRenderer<AbstractClientEntit
     private void psa$skipPokemonShaderShadow(AbstractClientEntity entity, float yaw, float partialTick,
             PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo info) {
         this.psa$hidePokemonShadow = entity instanceof PixelmonEntity
-                && !PixelmonFieldVisuals.battleVisuals(entity);
+                && !PixelmonFieldVisuals.battleVisuals(entity)
+                && !FieldVisualOptions.shadowsInField();
         if (this.psa$hidePokemonShadow && ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
             this.f_114477_ = 0.0f;
             info.cancel();

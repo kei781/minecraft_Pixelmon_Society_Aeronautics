@@ -8,7 +8,7 @@ import net.minecraftforge.fml.common.Mod;
 /** Client-only field/battle visual choice for the pinned Pixelmon 9.2.3 pack. */
 @Mod("psapixelmonfieldvisuals")
 public final class PixelmonFieldVisuals {
-    public PixelmonFieldVisuals() {}
+    public PixelmonFieldVisuals() { FieldVisualOptions.register(); }
 
     /** Keep every original visual in local battles, spectating, or known entity battles. */
     public static boolean battleVisuals(AbstractClientEntity entity) {

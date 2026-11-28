@@ -2,6 +2,7 @@ package dev.psa.pixelmonfps.client.mixin;
 
 import com.pixelmonmod.pixelmon.entities.pixelmon.AbstractClientEntity;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
+import dev.psa.pixelmonfps.client.FieldVisualOptions;
 import dev.psa.pixelmonfps.client.PixelmonFieldVisuals;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,7 +15,8 @@ public abstract class FieldAnimationMixin {
                     target = "Lcom/pixelmonmod/pixelmon/entities/pixelmon/AbstractClientEntity;isAnimated()Z"),
             require = 1, allow = 1)
     private boolean psa$animateOnlyInBattle(AbstractClientEntity entity) {
-        if (entity instanceof PixelmonEntity && !PixelmonFieldVisuals.battleVisuals(entity)) {
+        if (entity instanceof PixelmonEntity && !PixelmonFieldVisuals.battleVisuals(entity)
+                && !FieldVisualOptions.animateInField()) {
             // Pixelmon's own disabled-animation branch restores bind-pose
             // vertices and skips setupForRender/updateAnimation/animate.
             return false;
