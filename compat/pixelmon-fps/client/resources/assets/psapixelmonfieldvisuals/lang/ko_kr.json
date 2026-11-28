@@ -1,0 +1,11 @@
+{
+  "screen.psapixelmonfieldvisuals.title": "필드 포켓몬 표시",
+  "screen.psapixelmonfieldvisuals.animation": "필드 애니메이션: %s",
+  "screen.psapixelmonfieldvisuals.shadows": "필드 그림자: %s",
+  "screen.psapixelmonfieldvisuals.on": "켜짐",
+  "screen.psapixelmonfieldvisuals.off": "꺼짐",
+  "screen.psapixelmonfieldvisuals.battle_note": "배틀·관전 중에는 항상 켜집니다",
+  "screen.psapixelmonfieldvisuals.done": "완료",
+  "screen.psapixelmonfieldvisuals.read_error": "설정을 읽지 못했습니다",
+  "screen.psapixelmonfieldvisuals.write_error": "설정을 저장하지 못했습니다"
+}
