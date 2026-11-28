@@ -4,9 +4,9 @@
   "source_build": {
     "PSA-Item-Lock-1.0": {
       "files": 7,
-      "sha256": "9deec960d2a43bd675b70874d0abfbc72cee8da74cf569004af5cdd051238faf",
+      "sha256": "bd49da438b540220463eb5fc1f9b37a54ed5f46f01c0c74d7eff811e17b8127e",
       "source_sha256": {
-        "compat/item-lock/ItemLock.java": "2200ad584a4b6a149485da152eae29149c0fc1d89580ffd07f11c4fd4af3b691",
+        "compat/item-lock/ItemLock.java": "bd283bc740aac9e20a6c440bf83068b1549e23e31995ba523b019bacd81071e3",
         "compat/item-lock/mixin/ContainerDropMixin.java": "50e2233961340ea26091f1837c5d6d05b8ab5bbc87102980ad95a1c13a517b6f",
         "compat/item-lock/mixin/SelectedDropMixin.java": "e6b474ecc0049ba21c6447499d1cefbf98745d554857d17a9d590ea7be947242",
         "compat/item-lock/resources/META-INF/mods.toml": "15d949f947779827abdbc39fd8dd4114864983b391d0a906712d9e9119e6da50",
@@ -16,15 +16,14 @@
     },
     "PSA-Item-Lock-Test-1.0": {
       "files": 4,
-      "sha256": "db1d7d1ec4b84437df786feb49b23331e2b93e0235bae30afafd92132c27bf97",
+      "sha256": "75e33e968c2814544e0e8b5f3a7b09453cbf5540bbf334d2a230213e55e218a7",
       "source_sha256": {
-        "tests/forge-item-lock/ItemLockProbe.java": "8781819ee0b93acde161c3b5f8fea5a3a80f5a10c3d702f791e4d57381ae3876",
+        "tests/forge-item-lock/ItemLockProbe.java": "c208d12f78f962bbd6597f477864dc852fd6c254fa1b6a699be101d166f0fc06",
         "tests/forge-item-lock/resources/META-INF/mods.toml": "866048e9ac1a60737f1e98f3af8e3e48c1f4efffab1520358f15c5eaa9fe6acb",
         "tests/forge-item-lock/resources/pack.mcmeta": "13e599354521c08abc93e3d24ff8888876623e494db988f7ed088b3c2b093c1b"
       }
     }
   },
-  "reproducible_independent_builds": true,
   "minecraft_sha256": "c5cb549443a72051feefd250daffc4d9c95a97d0cd1e0fd1680504dd16452647",
   "mapping_sha256": "246dc9d32f075e71167debb9b4ad1bb75be6a0a8584c08c5c06cc6b7b73d5d15",
   "renamer_sha256": "c459a06a0ff995c31335100c84fb018f12b392bb0574b5cf9e448b10f7cb3679",
@@ -353,14 +352,14 @@
     "basic_forge": {
       "server_exit": 0,
       "profile_mods": 0,
-      "module_sha256": "9deec960d2a43bd675b70874d0abfbc72cee8da74cf569004af5cdd051238faf",
-      "probe_sha256": "db1d7d1ec4b84437df786feb49b23331e2b93e0235bae30afafd92132c27bf97",
+      "module_sha256": "bd49da438b540220463eb5fc1f9b37a54ed5f46f01c0c74d7eff811e17b8127e",
+      "probe_sha256": "75e33e968c2814544e0e8b5f3a7b09453cbf5540bbf334d2a230213e55e218a7",
       "native_results": {
         "probe_chunk_forced": true,
         "probe_chunk_state": {
+          "checks": 1,
           "entities_loaded": true,
-          "entity_ticking": true,
-          "checks": 1
+          "entity_ticking": true
         },
         "original_enchants_damage_lore_roundtrip": "PASS",
         "empty_tag_roundtrip": "PASS",
@@ -402,20 +401,31 @@
         "unlocked_cursor_drop_unchanged": "PASS",
         "unlocked_cursor_single_drop_unchanged": "PASS",
         "non_op_command_toggle": "PASS",
+        "logout_inventory_cursor_final_disk_save": "PASS",
+        "logout_chest_and_inventory_cursor_final_disk_save": "PASS",
+        "disconnected_toss_fallback_unchanged": "PASS",
+        "death_pending_drop_and_actual_respawn": "PASS",
+        "death_keep_inventory_return_state": {
+          "inventory": "[{Count:8b,Slot:0b,id:\"minecraft:cobblestone\",tag:{display:{Lore:['{\"italic\":false,\"color\":\"gold\",\"text\":\"[잠금] 버리기 방지 · /itemlock 으로 해제\"}']},psa_item_lock:{had_display:0b,had_lore:0b,had_tag:0b,locked:1b}}}]",
+          "pending": "[]"
+        },
+        "death_keep_inventory_preserved": "PASS",
+        "death_cursor_drop_after_actual_respawn": "PASS",
+        "death_vanishing_escrow_matches_inventory": "PASS",
         "success": true
       }
     },
     "full_profile": {
       "server_exit": 0,
       "profile_mods": 314,
-      "module_sha256": "9deec960d2a43bd675b70874d0abfbc72cee8da74cf569004af5cdd051238faf",
-      "probe_sha256": "db1d7d1ec4b84437df786feb49b23331e2b93e0235bae30afafd92132c27bf97",
+      "module_sha256": "bd49da438b540220463eb5fc1f9b37a54ed5f46f01c0c74d7eff811e17b8127e",
+      "probe_sha256": "75e33e968c2814544e0e8b5f3a7b09453cbf5540bbf334d2a230213e55e218a7",
       "native_results": {
         "probe_chunk_forced": true,
         "probe_chunk_state": {
-          "checks": 4,
-          "entities_loaded": true,
-          "entity_ticking": true
+          "entity_ticking": true,
+          "checks": 2,
+          "entities_loaded": true
         },
         "original_enchants_damage_lore_roundtrip": "PASS",
         "empty_tag_roundtrip": "PASS",
@@ -433,30 +443,41 @@
         "missing_registry_return_preserved": "PASS",
         "creative_overflow_and_partial_return": "PASS",
         "unlock_allows_world_drop_immediate": {
+          "pending": 0,
           "returned": true,
           "remaining": 7,
-          "world_items": 1,
-          "pending": 0
+          "world_items": 1
         },
         "unlock_allows_world_drop_after_ticks": {
-          "world_items": 1,
-          "world_quantity": 1
+          "world_quantity": 1,
+          "world_items": 1
         },
         "unlock_allows_world_drop": "PASS",
         "unlock_allows_stack_drop_immediate": {
+          "pending": 0,
           "returned": true,
           "remaining": 0,
-          "world_items": 1,
-          "pending": 0
+          "world_items": 1
         },
         "unlock_allows_stack_drop_after_ticks": {
-          "world_items": 1,
-          "world_quantity": 8
+          "world_quantity": 8,
+          "world_items": 1
         },
         "unlock_allows_stack_drop": "PASS",
         "unlocked_cursor_drop_unchanged": "PASS",
         "unlocked_cursor_single_drop_unchanged": "PASS",
         "non_op_command_toggle": "PASS",
+        "logout_inventory_cursor_final_disk_save": "PASS",
+        "logout_chest_and_inventory_cursor_final_disk_save": "PASS",
+        "disconnected_toss_fallback_unchanged": "PASS",
+        "death_pending_drop_and_actual_respawn": "PASS",
+        "death_keep_inventory_return_state": {
+          "inventory": "[{Count:1b,Slot:0b,id:\"candlelight:note_paper_written\",tag:{author:\"Sunlit Valley Hospital\",text:['{\"translate\":\"society.hospital_receipt.first_death\"}'],title:\"Hospital Note\"}},{Count:8b,Slot:1b,id:\"minecraft:cobblestone\",tag:{display:{Lore:['{\"italic\":false,\"color\":\"gold\",\"text\":\"[잠금] 버리기 방지 · /itemlock 으로 해제\"}']},psa_item_lock:{had_display:0b,had_lore:0b,had_tag:0b,locked:1b}}}]",
+          "pending": "[]"
+        },
+        "death_keep_inventory_preserved": "PASS",
+        "death_cursor_drop_after_actual_respawn": "PASS",
+        "death_vanishing_escrow_matches_inventory": "PASS",
         "success": true
       }
     }
@@ -470,7 +491,24 @@
   },
   "earlier_failures": {
     "minimal_1": "Restricted environment could not bind localhost; no native report, not a pass",
-    "full_1_to_3": "Unlocked drop inventory mutation succeeded and dropped item was saved in world, but the test chunk was not entity-tracked. Failed reports retained locally. Probe now requires areEntitiesLoaded and isPositionEntityTicking before any assertion; subsequent checks still require actual world item entities and exact quantities."
+    "full_1_to_3": "Unlocked drop inventory mutation succeeded and dropped item was saved in world, but the test chunk was not entity-tracked. Failed reports retained locally. Probe now requires areEntitiesLoaded and isPositionEntityTicking before any assertion; subsequent checks still require actual world item entities and exact quantities.",
+    "independent_review_1": "Logout cursor data was escrowed after final save; PlayerPersisted escrow bypassed death rules. Both fixed with pre-save logout capture, disconnected/dead toss fallthrough, and native death-drop handling.",
+    "full_6": "Lifecycle fixture had no Netty channel; JourneyMap failed querying Forge connection attributes during actual respawn. No pass was claimed.",
+    "minimal_5": "Mapped API exposed a field that was private in basic Forge runtime. Replaced test fixture field write with the normal Netty channel activation API.",
+    "full_7": "Fixture incorrectly required return to slot 0. Society gives a hospital note there on respawn; full_8 diagnostic shows the note in slot 0 and exactly eight locked cobblestone in slot 1. Final assertion requires exact locked quantity across inventory, no pending items and correct world quantity."
   },
-  "production_deployed": false
+  "production_deployed": false,
+  "production_reproducible_independent_builds": true,
+  "verified_srg_injections": [
+    {
+      "owner": "net/minecraft/server/level/ServerPlayer",
+      "official": "drop (Z)Z",
+      "srg": "m_182294_"
+    },
+    {
+      "owner": "net/minecraft/world/inventory/AbstractContainerMenu",
+      "official": "clicked (IILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V",
+      "srg": "m_150399_"
+    }
+  ]
 }

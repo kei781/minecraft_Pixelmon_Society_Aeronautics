@@ -13,11 +13,17 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.level.GameRules;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.item.ItemTossEvent;
+import net.minecraftforge.event.entity.living.LivingDropsEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -161,12 +167,46 @@ public final class ItemLock {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void toss(ItemTossEvent event) {
         if (!(event.getPlayer() instanceof ServerPlayer player)) return;
+        // These are lifecycle drops, not a voluntary throw. In particular,
+        // removal can run AFTER the final logout save; never escrow then.
+        if (!player.isAlive() || player.hasDisconnected()) return;
         ItemStack stack = event.getEntity().getItem();
         if (!isLocked(stack)) return;
         stored(player).add(stack.save(new CompoundTag()));
         stack.setCount(0);
         event.setCanceled(true);
         denied(player);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !player.isAlive()) return;
+        // Forge fires logout before PlayerList.save, whereas menu removal is
+        // after it. Move both cursors before the final durable player save.
+        storeCursor(player, player.inventoryMenu);
+        if (player.containerMenu != player.inventoryMenu) storeCursor(player, player.containerMenu);
+    }
+
+    private static void storeCursor(ServerPlayer player, AbstractContainerMenu menu) {
+        ItemStack stack = menu.getCarried();
+        if (!isLocked(stack)) return;
+        stored(player).add(stack.save(new CompoundTag()));
+        stack.setCount(0);
+        menu.setCarried(ItemStack.EMPTY);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void deathDrops(LivingDropsEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || player.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY)) return;
+        ListTag queue = stored(player);
+        for (int q = 0; q < queue.size();) {
+            ItemStack stack = ItemStack.of(queue.getCompound(q));
+            if (stack.isEmpty()) { q++; continue; }
+            if (!EnchantmentHelper.hasVanishingCurse(stack)) event.getDrops().add(new ItemEntity(
+                    player.level(), player.getX(), player.getY() + .5, player.getZ(), stack));
+            queue.remove(q);
+        }
     }
 
     @SubscribeEvent

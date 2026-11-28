@@ -3,17 +3,25 @@ package dev.psa.itemlocktest;
 import com.google.gson.GsonBuilder;
 import com.mojang.authlib.GameProfile;
 import dev.psa.itemlock.ItemLock;
+import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.ConnectionProtocol;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ChestMenu;
@@ -21,6 +29,9 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.FakePlayer;
@@ -40,6 +51,7 @@ public final class ItemLockProbe {
     private Runnable deferred;
     private int ticksUntilCheck;
     private int chunkWaits;
+    private final List<EmbeddedChannel> lifecycleChannels = new ArrayList<>();
     private final AABB area = new AABB(-32,0,-32,32,256,32);
     public ItemLockProbe() { MinecraftForge.EVENT_BUS.register(this); }
     private static void check(boolean condition,String message) {
@@ -125,7 +137,10 @@ public final class ItemLockProbe {
             Files.writeString(Path.of(System.getProperty("psa.itemlock.report","item-lock-test.json")),
                     new GsonBuilder().setPrettyPrinting().create().toJson(results));
         } catch(Exception ex) { throw new RuntimeException(ex); }
-        finally { if(level!=null) level.setChunkForced(0,0,false);activeServer.halt(false); }
+        finally {
+            for(EmbeddedChannel channel:lifecycleChannels) channel.finishAndReleaseAll();
+            if(level!=null) level.setChunkForced(0,0,false);activeServer.halt(false);
+        }
     }
 
     private void run(MinecraftServer server) {
@@ -261,5 +276,93 @@ public final class ItemLockProbe {
                     && !ItemLock.isLocked(player.getMainHandItem()),"normal player cannot unlock");
         });
         reset();
+        lifecycleChecks(server);
+    }
+
+    private ServerPlayer lifecyclePlayer(MinecraftServer server) {
+        // FakePlayer overrides die() with a no-op. Use the actual ServerPlayer
+        // lifecycle with a real in-memory Netty channel (no socket/client).
+        // Forge/mod channel-attribute queries also require this channel to exist.
+        ServerPlayer p=new ServerPlayer(server,level,new GameProfile(UUID.randomUUID(),"PSALifecycleQA"));
+        Connection connection=new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel channel=new EmbeddedChannel(connection);lifecycleChannels.add(channel);
+        connection.setProtocol(ConnectionProtocol.PLAY);
+        p.connection=new ServerGamePacketListenerImpl(server,connection,p);
+        connection.setListener(p.connection);
+        p.setPos(.5,80,.5);
+        return p;
+    }
+
+    private void logoutCase(MinecraftServer server,boolean chest) {
+        reset();ServerPlayer p=lifecyclePlayer(server);
+        for(int i=0;i<36;i++) p.getInventory().setItem(i,new ItemStack(Items.STONE,64));
+        p.inventoryMenu.setCarried(locked(chest?3:8));
+        if(chest) {
+            p.containerMenu=ChestMenu.threeRows(8,p.getInventory(),new SimpleContainer(27));
+            p.containerMenu.setCarried(locked(5));
+        }
+        p.disconnect();server.getPlayerList().remove(p);
+        CompoundTag disk;
+        try { disk=NbtIo.readCompressed(server.getWorldPath(LevelResource.PLAYER_DATA_DIR)
+                .resolve(p.getStringUUID()+".dat").toFile()); }
+        catch(Exception ex) { throw new AssertionError("final logout save unavailable",ex); }
+        ServerPlayer loaded=lifecyclePlayer(server);loaded.load(disk);
+        int quantity=0;for(int i=0;i<ItemLock.stored(loaded).size();i++)
+            quantity+=ItemStack.of(ItemLock.stored(loaded).getCompound(i)).getCount();
+        check(quantity==8 && p.inventoryMenu.getCarried().isEmpty() && p.containerMenu.getCarried().isEmpty()
+                && worldItems()==0,"logout final disk save did not own cursor exactly once");
+        loaded.getInventory().setItem(5,ItemStack.EMPTY);ItemLock.returnStored(loaded);
+        check(ItemLock.stored(loaded).isEmpty() && loaded.getInventory().getItem(5).getCount()==8
+                && ItemLock.isLocked(loaded.getInventory().getItem(5)),"disk reload return lost/duplicated");
+    }
+
+    private void lifecycleChecks(MinecraftServer server) {
+        test("logout_inventory_cursor_final_disk_save",() -> logoutCase(server,false));
+        test("logout_chest_and_inventory_cursor_final_disk_save",() -> logoutCase(server,true));
+        reset();ServerPlayer disconnected=lifecyclePlayer(server);disconnected.disconnect();
+        check(disconnected.drop(locked(8),false)!=null && ItemLock.stored(disconnected).isEmpty(),
+                "post-save disconnected toss was escrowed");
+        later(() -> {
+            check(worldItems()==1 && worldQuantity()==8,"disconnected fallback item lost");
+            results.put("disconnected_toss_fallback_unchanged","PASS");
+            deathCheck(server,0);
+        });
+    }
+
+    private void deathCheck(MinecraftServer server,int scenario) {
+        reset();boolean keep=scenario==1;
+        level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(keep,server);
+        ServerPlayer p=lifecyclePlayer(server);
+        if(scenario==2) p.inventoryMenu.setCarried(locked(8));
+        else if(scenario==3) {
+            ItemStack cursed=new ItemStack(Items.DIAMOND_SHOVEL);cursed.enchant(Enchantments.VANISHING_CURSE,1);
+            ItemLock.setLocked(cursed,true);ItemLock.stored(p).add(cursed.save(new CompoundTag()));
+        } else ItemLock.stored(p).add(locked(8).save(new CompoundTag()));
+        p.setHealth(0);p.die(p.damageSources().genericKill());
+        check(!p.isAlive(),"native player death did not execute");
+        ServerPlayer respawned=server.getPlayerList().respawn(p,false);
+        if(keep) {
+            check(ItemLock.stored(respawned).size()==1,"keepInventory lost escrow on actual respawn");
+            ItemLock.returnStored(respawned);
+            results.put("death_keep_inventory_return_state",Map.of(
+                    "inventory",respawned.getInventory().save(new ListTag()).toString(),
+                    "pending",ItemLock.stored(respawned).toString()));
+            int lockedCobble=0;
+            for(int i=0;i<36;i++) {
+                ItemStack stack=respawned.getInventory().getItem(i);
+                if(stack.is(Items.COBBLESTONE) && ItemLock.isLocked(stack)) lockedCobble+=stack.getCount();
+            }
+            check(ItemLock.stored(respawned).isEmpty() && lockedCobble==8,"keepInventory return lost/duplicated");
+        } else check(ItemLock.stored(respawned).isEmpty(),"death copied escrow to new player");
+        server.getPlayerList().remove(respawned);
+        later(() -> {
+            int quantity=keep || scenario==3?0:8;
+            check(worldQuantity()==quantity && worldItems()==(quantity==0?0:1),"native death drop quantity incorrect");
+            String[] names={"death_pending_drop_and_actual_respawn","death_keep_inventory_preserved",
+                    "death_cursor_drop_after_actual_respawn","death_vanishing_escrow_matches_inventory"};
+            results.put(names[scenario],"PASS");
+            if(scenario<3) deathCheck(server,scenario+1);
+            else { level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false,server);reset(); }
+        });
     }
 }

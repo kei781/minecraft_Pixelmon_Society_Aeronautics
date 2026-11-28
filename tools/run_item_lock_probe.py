@@ -13,7 +13,11 @@ CASES={'original_enchants_damage_lore_roundtrip','empty_tag_roundtrip',
        'inventory_throw_0','inventory_throw_1','cursor_outside_0','cursor_outside_1',
        'lock_follows_normal_slot_move','chest_menu_throw','full_inventory_close_persistent_return',
        'unlock_allows_world_drop','unlock_allows_stack_drop','unlocked_cursor_drop_unchanged',
-       'unlocked_cursor_single_drop_unchanged','non_op_command_toggle'}
+       'unlocked_cursor_single_drop_unchanged','non_op_command_toggle',
+       'logout_inventory_cursor_final_disk_save','logout_chest_and_inventory_cursor_final_disk_save',
+       'disconnected_toss_fallback_unchanged','death_pending_drop_and_actual_respawn',
+       'death_keep_inventory_preserved','death_cursor_drop_after_actual_respawn',
+       'death_vanishing_escrow_matches_inventory'}
 
 
 def run(args):
