@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.psa.emptypause.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "server": ["MinecraftServerPauseMixin"],
+  "injectors": {"defaultRequire": 1}
+}
