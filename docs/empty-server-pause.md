@@ -6,7 +6,7 @@ The dedicated server runs normal Minecraft, Forge, and mod gameplay ticks while 
 
 The existing FTB selected growth regions still determine which farm chunks stay loaded while the server runs. They continue to receive game ticks whenever any player is online. Pausing applies to all dimensions when the total online count is zero, including selected regions.
 
-This is a dedicated-server-only add-on. Clients do not install it. The initial save uses the same arguments as Minecraft's periodic autosave. Its boolean return indicates that at least one level was iterated, not proof that every storage device durably committed data. Save exceptions are not suppressed. The server's native status and Forge's cached status JSON are refreshed during the pause so server-list pings show the current online count.
+This is a dedicated-server-only add-on. Clients do not install it. The last-player save uses Minecraft's flush path to write recently dirty chunks before normal chunk saving stops. Its boolean return indicates that at least one level was iterated, not proof that every storage device durably committed data. Save exceptions are not suppressed. The server's native status and Forge's cached status JSON are refreshed during the pause so server-list pings show the current online count.
 
 ## Build and stage
 

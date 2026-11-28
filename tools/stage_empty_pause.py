@@ -20,7 +20,7 @@ BASE = {
     ".psa-mods.sha256": "498d3d1280d95b8e543d37f659901ad2c22208f9ef9699c763b6c9839db1d670",
 }
 NAME = "PSA-Empty-Server-Pause-0.1.0.jar"
-ADDON_HASH = "38230a39262d9c6778bbf0d4027c743101b7955671093e0ea43012087123bf91"
+ADDON_HASH = "d3e95521179c3b7c6266234fe9f09d0253b580b787f7d1cb33aba219452483b8"
 DECLARATION = {"path": "mods/" + NAME, "sha256": ADDON_HASH,
                "server_only": True, "source": "compat/empty-pause"}
 BACKUP = ".psa-empty-pause-backup"

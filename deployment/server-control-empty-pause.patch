@@ -5,7 +5,7 @@
          raise SystemExit("Pinned Pixelmon ambient cry module differs")
      cry_extra = 1
 +pause_expected = {"path": "mods/PSA-Empty-Server-Pause-0.1.0.jar",
-+    "sha256": "38230a39262d9c6778bbf0d4027c743101b7955671093e0ea43012087123bf91",
++    "sha256": "d3e95521179c3b7c6266234fe9f09d0253b580b787f7d1cb33aba219452483b8",
 +    "server_only": True, "source": "compat/empty-pause"}
 +pause_module = Path(pause_expected["path"])
 +pause_extra = 0

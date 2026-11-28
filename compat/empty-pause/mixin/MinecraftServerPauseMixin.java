@@ -41,9 +41,10 @@ public abstract class MinecraftServerPauseMixin {
 
         boolean enteredPause = false;
         if (psa$hadOnlinePlayer) {
-            // The ordinary 6000-tick autosave cannot run while simulation is paused.
-            // Match its saveEverything arguments once at the populated -> empty edge.
-            if (!server.m_195514_(true, false, false)) {
+            // Normal autosaves and chunk-unload saves stop during the pause.
+            // Flush at this edge so recently dirty chunks bypass their save
+            // cooldown and queued writes finish before gameplay is suspended.
+            if (!server.m_195514_(true, true, false)) {
                 // Vanilla returns false when it iterated no levels. Exceptions
                 // from the actual save are deliberately allowed to propagate.
                 EmptyPauseMod.LOGGER.error("PSA empty pause: saveEverything found no levels");
