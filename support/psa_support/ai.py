@@ -79,10 +79,15 @@ class Advisor:
         if set(result.source_ids) - allowed:
             raise ValueError("answer cites an unavailable source")
         source_urls = set().union(*(urls(s['text']) for s in sources))
-        if urls(result.answer) - source_urls:
+        answer_urls = urls(result.answer)
+        if answer_urls - source_urls:
             raise ValueError('answer includes an unverified external link')
-        if (any(s['path'] in result.answer for s in sources)
-                or re.search(r'(?<![\w/])(?:kubejs|config|operator-notes|patchouli_books|docs)/[A-Za-z0-9_./-]+',result.answer)):
+        answer_without_urls = result.answer
+        for url in answer_urls:
+            answer_without_urls = answer_without_urls.replace(url, '')
+        if (any(s['path'] in answer_without_urls for s in sources)
+                or re.search(r'(?<![A-Za-z0-9_])[A-Za-z0-9_./-]+\.(?:js|snbt)(?![A-Za-z0-9_])',answer_without_urls)
+                or re.search(r'(?<![\w/])(?:kubejs|operator-notes|patchouli_books|server_scripts|startup_scripts|client_scripts|customMachines|powerfulMachines|tooltips|recipes)/[A-Za-z0-9_./-]+',answer_without_urls)):
             raise ValueError('answer includes an internal source path')
         if result.category == "guidance" and not result.source_ids:
             result.category = "needs_information"

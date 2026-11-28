@@ -52,12 +52,9 @@ class Knowledge:
             terms.extend(item for name in names[:3] for item in self.translations[name][:3])
             expanded.append(' '.join([query, *terms]))
         for query in expanded:
-            version = re.search(r'\bv\d{1,3}\b', query.lower())
             terms = set(tokens(query))
             scores = {}
             for key, counts in self.counters.items():
-                if version and not counts[version.group()]:
-                    continue
                 score = sum(min(counts[t], 4) / (self.frequency[t] ** 0.5)
                             for t in terms if counts[t])
                 path = self.documents[key]['path']

@@ -23,7 +23,9 @@ def build_snapshot(server: Path, notes: Path | None = None):
         for path in sorted(root.rglob('*')):
             if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(server):
                 continue
-            if prefix == 'kubejs/assets' and 'lang' not in path.relative_to(root).parts:
+            if prefix == 'kubejs/assets' and (
+                    'lang' not in path.relative_to(root).parts
+                    or path.name not in ('ko_kr.json','en_us.json')):
                 continue
             if path.suffix not in SUFFIXES or path.stat().st_size > 2_000_000:
                 continue

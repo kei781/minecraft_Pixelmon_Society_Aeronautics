@@ -250,6 +250,17 @@ class Fixture(unittest.TestCase):
         paths=[d['path'] for d in Knowledge(self.cfg.knowledge).search(['고대의 숙성통 제작법'],limit=3)]
         self.assertIn('kubejs/server_scripts/recipes/addMiscRecipes.js',paths)
 
+    def test_snapshot_limits_asset_languages_to_korean_and_english(self):
+        server=self.root/'server'
+        folder=server/'kubejs/assets/society/lang'
+        folder.mkdir(parents=True)
+        for language in ('ko_kr','en_us','zh_cn','pt_br'):
+            (folder/f'{language}.json').write_text(json.dumps({'item.society.test':'테스트'}))
+        snap=build_snapshot(server)
+        paths=[f['path'] for f in snap['manifest']['files']]
+        self.assertEqual(paths,['kubejs/assets/society/lang/en_us.json',
+                                'kubejs/assets/society/lang/ko_kr.json'])
+
     def test_short_pronoun_followup_searches_recent_topic_only(self):
         async def run():
             docs=list(document_chunks('operator-notes/red-wine.md','레드 와인 vinery:red_wine red wine'))
@@ -279,6 +290,14 @@ class Fixture(unittest.TestCase):
         paths=[d['path'] for d in Knowledge(self.cfg.knowledge).search(['와인을 숙성하면 품질을 올릴 수 있나요?'],limit=3)]
         self.assertEqual(paths[0],'operator-notes/wine.md')
         self.assertIn('kubejs/startup_scripts/customMachines/agingCask.js',paths[:2])
+
+    def test_version_mention_does_not_exclude_gameplay_sources(self):
+        docs=list(document_chunks('operator-notes/v22.md','v22 Prism 설치 방법'))
+        docs+=list(document_chunks('kubejs/startup_scripts/customMachines/agingCask.js',
+                                   'wine aging_cask vinery:red_wine society:aged_red_wine'))
+        self.cfg.knowledge.write_text(json.dumps({'manifest':{},'documents':docs}))
+        paths=[d['path'] for d in Knowledge(self.cfg.knowledge).search(['v22 와인 숙성통이 작동 안 해요'],limit=3)]
+        self.assertIn('kubejs/startup_scripts/customMachines/agingCask.js',paths)
 
     def test_ai_uses_bounded_evidence_and_no_actions(self):
         async def run():
@@ -314,12 +333,25 @@ class Fixture(unittest.TestCase):
 
     def test_ai_rejects_internal_paths_in_model_answer(self):
         async def run():
-            for path in ('recipes/stone.js','kubejs/server_scripts/recipes/addMiscRecipes.js'):
+            for path in ('recipes/stone.js','kubejs/server_scripts/recipes/addMiscRecipes.js',
+                         'customMachines/agingCask.js','qualityWasher.js'):
                 d=decision(source_ids=[self.document['id']]);d.answer=f'근거는 {path}입니다.'
                 parse=AsyncMock(return_value=SimpleNamespace(output_parsed=d))
                 advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
                 with self.assertRaisesRegex(ValueError,'internal source path'):
                     await advisor.answer('stone_pickaxe',[])
+        asyncio.run(run())
+
+    def test_ai_allows_player_launcher_folders_and_verified_document_link(self):
+        async def run():
+            url='https://example.com/docs/install.md'
+            document=list(document_chunks('operator-notes/install.md',f'Prism config mods {url}'))[0]
+            self.cfg.knowledge.write_text(json.dumps({'manifest':{'snapshot_id':'s1','captured_at':'2026-11-14','kind':'static_pack_sources_not_live_world'},'documents':[document]}))
+            d=decision(source_ids=[document['id']])
+            d.answer=f'Prism 인스턴스의 config/ 폴더와 mods/ 폴더를 확인하세요. v22.mrpack을 가져오세요. [안내]({url})'
+            parse=AsyncMock(return_value=SimpleNamespace(output_parsed=d))
+            advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
+            self.assertEqual((await advisor.answer('Prism 설치 방법',[])).answer,d.answer)
         asyncio.run(run())
 
     def test_unsupported_guidance_becomes_question(self):
