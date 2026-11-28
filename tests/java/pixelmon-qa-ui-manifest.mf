@@ -1,0 +1,5 @@
+Manifest-Version: 1.0
+Agent-Class: dev.psa.pixelmonqa.PixelmonQaUi
+Main-Class: dev.psa.pixelmonqa.PixelmonQaUi
+Can-Redefine-Classes: false
+Can-Retransform-Classes: false

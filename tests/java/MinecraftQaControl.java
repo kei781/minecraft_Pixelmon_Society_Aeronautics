@@ -3,14 +3,18 @@ package dev.psa.qacontrol;
 import com.sun.tools.attach.VirtualMachine;
 import java.io.IOException;
 import java.io.File;
+import java.io.Reader;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
 import java.lang.reflect.InvocationTargetException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import java.util.Properties;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -42,12 +46,20 @@ public final class MinecraftQaControl {
         Path root = Path.of(System.getProperty("user.dir"));
         if (!Boolean.getBoolean("psa.modelAudit") || !Files.isRegularFile(root.resolve("psa-forge-client-profile.json")))
             throw new IllegalStateException("Client is not an opted-in PSA QA instance");
-        if ((action.equals("screenshot") || action.startsWith("starter-click-"))
-                && (!Boolean.getBoolean("psa.pixelmonFpsProbe")
-                        || !Files.isRegularFile(root.resolve(".psa-disposable-qa"))
-                        || !Files.readString(root.resolve(".psa-qa-connect.properties"))
-                                .contains("server=127.0.0.1:25573")))
-            throw new IllegalStateException("Isolated Pixelmon QA instance required");
+        if (action.equals("screenshot") || action.startsWith("starter-click-")) {
+            Path connectionFile = root.resolve(".psa-qa-connect.properties");
+            if (!Boolean.getBoolean("psa.pixelmonFpsProbe")
+                    || !Files.isRegularFile(root.resolve(".psa-disposable-qa"))
+                    || !Files.isRegularFile(connectionFile))
+                throw new IllegalStateException("Isolated Pixelmon QA instance required");
+            var properties = new Properties();
+            try (Reader reader = Files.newBufferedReader(connectionFile)) { properties.load(reader); }
+            if (!properties.stringPropertyNames().equals(Set.of("owner", "server", "common_sha256"))
+                    || !"psa-owned-native-connection".equals(properties.getProperty("owner"))
+                    || !"127.0.0.1:25573".equals(properties.getProperty("server"))
+                    || !properties.getProperty("common_sha256").matches("[a-f0-9]{64}"))
+                throw new IllegalStateException("Exact QA target properties required");
+        }
         Class<?> minecraft = null;
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {
             if (type.getName().equals("net.minecraft.client.Minecraft")) {
@@ -73,6 +85,7 @@ public final class MinecraftQaControl {
                     stop.invoke(client);
                     write(directory, run, action, "stop_requested", null);
                 } else if (action.equals("screenshot")) {
+                    requireConnectedQaPeer(client);
                     ClassLoader loader = client.getClass().getClassLoader();
                     Object target = client.getClass().getMethod("m_91385_").invoke(client);
                     Class<?> renderTarget = loader.loadClass("com.mojang.blaze3d.pipeline.RenderTarget");
@@ -85,6 +98,7 @@ public final class MinecraftQaControl {
                     screenshot.getMethod("m_92295_", File.class, String.class, renderTarget, Consumer.class)
                             .invoke(null, root.toFile(), filename, target, callback);
                 } else if (action.startsWith("starter-click-")) {
+                    requireConnectedQaPeer(client);
                     Object screen = client.getClass().getField("f_91080_").get(client);
                     if (screen == null || !screen.getClass().getName().equals(
                             "com.pixelmonmod.pixelmon.client.gui.starter.ChooseStarterScreen"))
@@ -111,6 +125,21 @@ public final class MinecraftQaControl {
                 write(directory, run, action, "failed", cause);
             }
         });
+    }
+
+    private static void requireConnectedQaPeer(Object client) throws Exception {
+        Object server = client.getClass().getMethod("m_91089_").invoke(client);
+        if (server == null || !"127.0.0.1:25573".equals(
+                server.getClass().getField("f_105363_").get(server)))
+            throw new IllegalStateException("Current server data is not isolated QA");
+        Object listener = client.getClass().getMethod("m_91403_").invoke(client);
+        if (listener == null) throw new IllegalStateException("No connected QA listener");
+        Object connection = listener.getClass().getMethod("m_104910_").invoke(listener);
+        Object address = connection.getClass().getMethod("m_129523_").invoke(connection);
+        if (!(address instanceof InetSocketAddress remote) || remote.getPort() != 25573
+                || remote.getAddress() == null
+                || !"127.0.0.1".equals(remote.getAddress().getHostAddress()))
+            throw new IllegalStateException("Actual network peer is not isolated QA");
     }
 
     private static void write(Path directory, UUID run, String action, String result, Throwable failure) {
