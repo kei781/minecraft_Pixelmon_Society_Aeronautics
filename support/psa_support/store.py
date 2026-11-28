@@ -35,6 +35,10 @@ class Store:
           notified INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS reply_links (
           message TEXT PRIMARY KEY, ticket INTEGER NOT NULL, author TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS retry_links (
+          message TEXT PRIMARY KEY, original TEXT NOT NULL, author TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS message_sources (
+          message TEXT PRIMARY KEY, snapshot TEXT NOT NULL, labels TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notification_deliveries (
           update_id INTEGER NOT NULL, author TEXT NOT NULL, PRIMARY KEY(update_id,author));
         CREATE INDEX IF NOT EXISTS messages_author_time ON messages(author, created);
@@ -77,7 +81,7 @@ class Store:
                 for r in reversed(rows) if r["decision"]]
 
     def _recover_processing(self, before: float):
-        notice = '문의 처리 중 봇이 재시작되거나 응답 시간이 초과됐습니다. 답변과 티켓 접수가 완료되지 않았으니 이 메시지에 답장으로 다시 문의해 주세요.'
+        notice = '문의 처리 중 봇이 재시작됐습니다. 질문은 보관했지만 답변과 티켓 접수는 완료되지 않았습니다. 이 답변에 `재시도`라고 답장하면 같은 질문을 다시 확인합니다.'
         self.db.execute("UPDATE messages SET status='ready',parts=?,sent_parts=0 WHERE status='processing' AND created<?",
                         (json.dumps([notice],ensure_ascii=False),before))
 
@@ -109,6 +113,18 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO reply_links VALUES(?,?,?)",(message,ticket,author))
 
+    def link_retry(self, message: str, original: str, author: str):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO retry_links VALUES(?,?,?)", (message,original,author))
+
+    def retry_question(self, reference: str, author: str):
+        row = self.db.execute("""SELECT original.question FROM retry_links r
+          JOIN messages original ON original.id=r.original
+          WHERE r.message=? AND r.author=? AND original.author=?
+          AND original.decision IS NULL AND original.status IN ('ready','sent')""",
+          (reference,author,author)).fetchone()
+        return row['question'] if row else None
+
     def finish(self, message: str, decision: Decision, snapshot: str, source_labels: list[str], related_ticket=None):
         now = time.time()
         if decision.category in ('off_topic','benefit_request'):
@@ -138,8 +154,6 @@ class Store:
                 url = f"https://discord.com/channels/{row['guild']}/{row['channel']}/{message}"
                 self.db.execute("INSERT INTO reports VALUES(?,?,?,?)", (ticket_id,message,url,decision.model_dump_json()))
             text = decision.answer
-            if source_labels:
-                text += "\n\n근거: " + ", ".join(source_labels[:4])
             if ticket_id is not None:
                 label = '추가 정보 기록' if related_ticket is not None else '버그 의심 접수'
                 text += f"\n\n🔎 {label} **PSA-{ticket_id:04d}**\n한국 시간 새벽 4시 작업 대상입니다. 해결 시점은 조사 결과에 따라 달라집니다. 추가 정보는 이 답변에 답장해 주세요."
@@ -154,11 +168,16 @@ class Store:
                 parts.append(''.join(current))
             self.db.execute("UPDATE messages SET status='ready',decision=?,parts=?,ticket=? WHERE id=?",
                             (decision.model_dump_json(),json.dumps(parts,ensure_ascii=False),ticket_id,message))
+            self.db.execute("INSERT OR REPLACE INTO message_sources VALUES(?,?,?)",
+                            (message,snapshot,json.dumps(source_labels,ensure_ascii=False)))
         return ticket_id
 
     def fail(self, message: str):
+        notice = ('자료 확인 시간이 초과되거나 오류가 발생했습니다. 질문은 보관했지만 답변과 티켓 접수는 '
+                  '완료되지 않았습니다. 이 답변에 `재시도`라고 답장하면 같은 질문을 다시 확인합니다.')
         with self.db:
-            self.db.execute("UPDATE messages SET status='error' WHERE id=? AND status='processing'", (message,))
+            self.db.execute("UPDATE messages SET status='ready',parts=?,sent_parts=0 WHERE id=? AND status='processing'",
+                            (json.dumps([notice],ensure_ascii=False),message))
 
     def pending(self):
         return self.db.execute("SELECT * FROM messages WHERE status='ready' ORDER BY created LIMIT 20").fetchall()
