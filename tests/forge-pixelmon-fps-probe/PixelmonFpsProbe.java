@@ -395,7 +395,6 @@ public final class PixelmonFpsProbe {
         if (closed) result.addProperty("ended_at_utc", Instant.now().toString());
         result.addProperty("closed", closed);
         result.addProperty("config_sha256_at_start", segmentConfigSha);
-        if (closed) result.addProperty("config_sha256_at_end", sha(FIELD_CONFIG));
         result.addProperty("shader_at_start", segmentShaderAtStart);
         if (closed) result.addProperty("shader_at_end", IrisApi.getInstance().isShaderPackInUse());
         result.addProperty("frames", frameCount - segmentFrames);
