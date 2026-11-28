@@ -9,6 +9,7 @@ import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.lang.reflect.Method;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -43,7 +44,12 @@ public final class PixelmonFpsProbe {
     private static final ArrayDeque<Context> CONTEXT = new ArrayDeque<>();
     private static final ArrayList<Double> FRAME_MS = new ArrayList<>();
     private static final long WARMUP_NS = 30_000_000_000L;
-    private static final long SAMPLE_NS = 60_000_000_000L;
+    private static final boolean FUNCTIONAL = Boolean.getBoolean("psa.pixelmonFpsProbe.functional");
+    private static final long SAMPLE_NS = FUNCTIONAL ? 600_000_000_000L : 60_000_000_000L;
+    private static final int MAX_OPTION_SEGMENTS = 16;
+    private static final int MAX_PHASE_TRANSITIONS = 64;
+    private static final Path FIELD_CONFIG = FMLPaths.CONFIGDIR.get()
+            .resolve("psa-pixelmon-field-visuals.properties");
     private static final Set<String> OPTION_KEYS = Set.of("renderDistance", "simulationDistance",
             "entityShadows", "fullscreen", "fullscreenResolution", "graphicsMode", "maxFps");
     private record Context(boolean field, boolean localBattle, boolean spectating,
@@ -59,10 +65,23 @@ public final class PixelmonFpsProbe {
     private static boolean intervalsTruncated;
     private static boolean screenshotCallback, sawFieldMain, sawBattleMain, sawEntityBattle;
     private static boolean sawFieldPhase, sawBattleAfterField, fieldBattleFieldObserved;
+    private static boolean phaseTransitionsTruncated;
     private static boolean addonLoaded, shaderStart, shaderEnd;
     private static String addonSha, probeSha, optionsSha, oculusSha, addonFile, probeFile;
     private static String worldStartedUtc, sampleStartedUtc, sampleEndedUtc, lastPhase;
     private static String screenshotMessage = "not_requested", screenshotSha = "missing";
+    private static String fieldConfigShaAtWorldStart, fieldConfigShaAtEnd;
+    private static String optionReadError = "none", initialOptionState, segmentConfigSha, segmentStartedUtc;
+    private static boolean segmentShaderAtStart;
+    private static Method animationGetter, shadowGetter;
+    private static int currentOptionState = -1, completedOptionSegments;
+    private static boolean optionSegmentsTruncated;
+    private static long segmentStart;
+    private static int[] segmentLayers, segmentSetups, segmentResets, segmentRendererReturns;
+    private static int[] segmentGroundZero, segmentGroundPositive;
+    private static int segmentFrames, segmentFieldFrames, segmentBattleFrames;
+    private static int segmentLocalBattleFrames, segmentSpectatingFrames, segmentEntityBattleFrames;
+    private static final JsonArray optionSegments = new JsonArray();
     private static JsonObject options = new JsonObject();
     private static final JsonArray phaseTransitions = new JsonArray();
     // Buckets: field main, field shadow, battle main, battle shadow.
@@ -92,7 +111,12 @@ public final class PixelmonFpsProbe {
     }
 
     public static void worldPassBegin() {
-        if (ENABLED) worldPassDepth++;
+        if (!ENABLED) return;
+        // Once per outer world pass. The getters are live volatile options;
+        // reading them here attributes the following render to the right state.
+        if (FUNCTIONAL && measuring && worldPassDepth == 0)
+            observeOptionState(System.nanoTime());
+        worldPassDepth++;
     }
 
     public static void worldPassEnd() {
@@ -191,7 +215,11 @@ public final class PixelmonFpsProbe {
         long now = System.nanoTime();
         if (!activeWorld()) {
             if (worldStart != 0 && !completed) {
-                interrupted = true; measuring = false; persist("interrupted", now);
+                interrupted = true;
+                measuring = false;
+                if (FUNCTIONAL) closeOptionSegment(now);
+                fieldConfigShaAtEnd = sha(FIELD_CONFIG);
+                persist("interrupted", now);
             }
             lastFrame = 0;
             clearFrameObservations();
@@ -223,7 +251,7 @@ public final class PixelmonFpsProbe {
             if (sawBattleMain) battleRenderFrames++;
             recordPhase(spectating() ? "spectating" : localBattle() ? "local_battle"
                     : sawEntityBattle ? "entity_battle" : sawFieldMain ? "field" : "no_pokemon", now);
-            if (lastFrame != 0) {
+            if (!FUNCTIONAL && lastFrame != 0) {
                 if (FRAME_MS.size() < 30000) FRAME_MS.add((now - lastFrame) / 1_000_000.0);
                 else intervalsTruncated = true;
             }
@@ -237,13 +265,16 @@ public final class PixelmonFpsProbe {
                 measuring = false; completed = true;
                 sampleEndedUtc = Instant.now().toString();
                 shaderEnd = IrisApi.getInstance().isShaderPackInUse();
+                if (FUNCTIONAL) closeOptionSegment(now);
+                fieldConfigShaAtEnd = sha(FIELD_CONFIG);
                 persist("complete", now);
             }
         }
         clearFrameObservations();
         // Screenshot evidence needs a field Pokemon rendered in the recent
         // main world pass; a cumulative hit or GUI model is insufficient.
-        if (completed && !screenshotRequested && Minecraft.m_91087_().f_91080_ == null
+        if ((completed || (FUNCTIONAL && measuring && now - sampleStart >= 40_000_000_000L))
+                && !screenshotRequested && Minecraft.m_91087_().f_91080_ == null
                 && frameIndex - lastFieldFrame <= 2) {
             screenshotRequested = true;
             try {
@@ -255,11 +286,11 @@ public final class PixelmonFpsProbe {
                                     && Files.size(SCREENSHOT) > 0; }
                             catch (Exception failure) { screenshotMessage += " / " + failure; }
                             if (screenshotSaved) screenshotSha = sha(SCREENSHOT);
-                            persist("complete", System.nanoTime());
+                            persist(completed ? "complete" : "recording", System.nanoTime());
                         });
             } catch (Exception failure) {
                 screenshotMessage = "request_error:" + failure.getClass().getSimpleName();
-                persist("complete", System.nanoTime());
+                persist(completed ? "complete" : "recording", System.nanoTime());
             }
         }
     }
@@ -275,12 +306,124 @@ public final class PixelmonFpsProbe {
         JsonObject entry = new JsonObject();
         entry.addProperty("seconds_from_sample_start", (now - sampleStart) / 1e9);
         entry.addProperty("state", phase);
-        phaseTransitions.add(entry);
+        if (phaseTransitions.size() < MAX_PHASE_TRANSITIONS) phaseTransitions.add(entry);
+        else phaseTransitionsTruncated = true;
         if (phase.equals("field")) {
             if (sawBattleAfterField) fieldBattleFieldObserved = true;
             sawFieldPhase = true;
         } else if (!phase.equals("no_pokemon") && sawFieldPhase) sawBattleAfterField = true;
         lastPhase = phase;
+    }
+
+    private static void bindOptionGetters() {
+        if (!addonLoaded) return; // The baseline deliberately has no optional add-on class.
+        try {
+            Class<?> type = Class.forName("dev.psa.pixelmonfps.client.FieldVisualOptions", false,
+                    PixelmonFpsProbe.class.getClassLoader());
+            animationGetter = type.getMethod("animateInField");
+            shadowGetter = type.getMethod("shadowsInField");
+        } catch (ReflectiveOperationException | LinkageError | SecurityException failure) {
+            optionReadError = "bind:" + failure.getClass().getSimpleName();
+        }
+    }
+
+    private static int readOptionState() {
+        int state = 4; // Baseline without add-on, or an explicitly reported read failure.
+        if (addonLoaded && animationGetter != null && shadowGetter != null) {
+            try {
+                boolean animation = (Boolean) animationGetter.invoke(null);
+                boolean shadows = (Boolean) shadowGetter.invoke(null);
+                state = (animation ? 1 : 0) | (shadows ? 2 : 0);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                optionReadError = "invoke:" + failure.getClass().getSimpleName();
+                animationGetter = null;
+                shadowGetter = null;
+            }
+        }
+        return state;
+    }
+
+    private static void observeOptionState(long now) {
+        int state = readOptionState();
+        if (state == currentOptionState) return;
+        if (currentOptionState >= 0) closeOptionSegment(now);
+        currentOptionState = state;
+        if (completedOptionSegments >= MAX_OPTION_SEGMENTS) {
+            optionSegmentsTruncated = true;
+            return;
+        }
+        segmentStart = now;
+        segmentStartedUtc = Instant.now().toString();
+        segmentShaderAtStart = IrisApi.getInstance().isShaderPackInUse();
+        // FieldVisualSettings atomically saves before updating the volatile
+        // getters, so this hash identifies the committed setting at transition.
+        segmentConfigSha = sha(FIELD_CONFIG);
+        segmentLayers = layers.clone();
+        segmentSetups = setups.clone();
+        segmentResets = resets.clone();
+        segmentRendererReturns = rendererReturns.clone();
+        segmentGroundZero = groundZero.clone();
+        segmentGroundPositive = groundPositive.clone();
+        segmentFrames = frameCount;
+        segmentFieldFrames = fieldRenderFrames;
+        segmentBattleFrames = battleRenderFrames;
+        segmentLocalBattleFrames = localBattleFrames;
+        segmentSpectatingFrames = spectatingFrames;
+        segmentEntityBattleFrames = entityBattleFrames;
+    }
+
+    private static String optionStateLabel(int state) {
+        return switch (state) {
+            case 0 -> "off_off";
+            case 1 -> "on_off";
+            case 2 -> "off_on";
+            case 3 -> "on_on";
+            default -> addonLoaded ? "unreadable" : "baseline_without_addon";
+        };
+    }
+
+    private static JsonObject optionSegmentSnapshot(long now, boolean closed) {
+        JsonObject result = new JsonObject();
+        result.addProperty("state", optionStateLabel(currentOptionState));
+        if (currentOptionState < 4) {
+            result.addProperty("animate_in_field", (currentOptionState & 1) != 0);
+            result.addProperty("shadows_in_field", (currentOptionState & 2) != 0);
+        }
+        result.addProperty("start_seconds", (segmentStart - sampleStart) / 1e9);
+        result.addProperty("end_seconds", (now - sampleStart) / 1e9);
+        result.addProperty("started_at_utc", segmentStartedUtc);
+        if (closed) result.addProperty("ended_at_utc", Instant.now().toString());
+        result.addProperty("closed", closed);
+        result.addProperty("config_sha256_at_start", segmentConfigSha);
+        if (closed) result.addProperty("config_sha256_at_end", sha(FIELD_CONFIG));
+        result.addProperty("shader_at_start", segmentShaderAtStart);
+        if (closed) result.addProperty("shader_at_end", IrisApi.getInstance().isShaderPackInUse());
+        result.addProperty("frames", frameCount - segmentFrames);
+        result.addProperty("field_render_frames", fieldRenderFrames - segmentFieldFrames);
+        result.addProperty("battle_render_frames", battleRenderFrames - segmentBattleFrames);
+        result.addProperty("local_battle_frames", localBattleFrames - segmentLocalBattleFrames);
+        result.addProperty("spectating_frames", spectatingFrames - segmentSpectatingFrames);
+        result.addProperty("entity_battle_frames", entityBattleFrames - segmentEntityBattleFrames);
+        for (int i = 0; i < 4; i++) {
+            JsonObject pass = new JsonObject();
+            pass.addProperty("layers", layers[i] - segmentLayers[i]);
+            pass.addProperty("setup", setups[i] - segmentSetups[i]);
+            pass.addProperty("reset", resets[i] - segmentResets[i]);
+            pass.addProperty("renderer_returns", rendererReturns[i] - segmentRendererReturns[i]);
+            pass.addProperty("ground_radius_zero", groundZero[i] - segmentGroundZero[i]);
+            pass.addProperty("ground_radius_positive", groundPositive[i] - segmentGroundPositive[i]);
+            result.add(new String[] {"field_main", "field_shadow", "battle_main", "battle_shadow"}[i], pass);
+        }
+        return result;
+    }
+
+    private static void closeOptionSegment(long now) {
+        if (currentOptionState < 0) return;
+        if (completedOptionSegments < MAX_OPTION_SEGMENTS)
+            optionSegments.add(optionSegmentSnapshot(now, true));
+        else optionSegmentsTruncated = true;
+        completedOptionSegments++;
+        currentOptionState = -1;
     }
 
     private static Path modPath(String id) {
@@ -291,6 +434,8 @@ public final class PixelmonFpsProbe {
     private static void collectRunConditions() {
         worldStartedUtc = Instant.now().toString();
         addonLoaded = ModList.get().isLoaded("psapixelmonfieldvisuals");
+        bindOptionGetters();
+        initialOptionState = optionStateLabel(readOptionState());
         Path addon = modPath("psapixelmonfieldvisuals");
         Path probe = modPath("psapixelmonfpsprobe");
         addonFile = addon == null ? "missing" : addon.getFileName().toString();
@@ -299,6 +444,7 @@ public final class PixelmonFpsProbe {
         probeSha = sha(probe);
         optionsSha = sha(ROOT.resolve("options.txt"));
         oculusSha = sha(ROOT.resolve("config/oculus.properties"));
+        fieldConfigShaAtWorldStart = sha(FIELD_CONFIG);
         Minecraft client = Minecraft.m_91087_();
         windowWidth = client.m_91268_().m_85445_();
         windowHeight = client.m_91268_().m_85446_();
@@ -326,13 +472,15 @@ public final class PixelmonFpsProbe {
             Path folder = ROOT.resolve("psa-validation"); Files.createDirectories(folder);
             var sorted = new ArrayList<>(FRAME_MS); Collections.sort(sorted);
             JsonObject result = new JsonObject();
-            result.addProperty("schema", "psa-pixelmon-fps-probe-v2");
+            result.addProperty("schema", "psa-pixelmon-fps-probe-v3");
             result.addProperty("run", RUN.toString()); result.addProperty("status", status);
+            result.addProperty("mode", FUNCTIONAL ? "bounded_hot_toggle_functional" : "single_state_fps");
             result.addProperty("opted_in_at_class_load", ENABLED);
             result.addProperty("world_started_at_utc", worldStartedUtc);
             result.addProperty("sample_started_at_utc", sampleStartedUtc);
             result.addProperty("sample_ended_at_utc", sampleEndedUtc);
-            result.addProperty("warmup_seconds", 30); result.addProperty("sample_target_seconds", 60);
+            result.addProperty("warmup_seconds", 30);
+            result.addProperty("sample_target_seconds", FUNCTIONAL ? 600 : 60);
             result.addProperty("sample_elapsed_seconds", sampleStart == 0 ? 0
                     : (Math.min(now, sampleEnd) - sampleStart) / 1e9);
             result.addProperty("sample_complete", completed);
@@ -340,14 +488,20 @@ public final class PixelmonFpsProbe {
             result.addProperty("frames", frameCount); result.addProperty("intervals", sorted.size());
             result.addProperty("intervals_truncated", intervalsTruncated);
             result.addProperty("intervals_excluded_after_json_write", excludedAfterWrite);
-            result.addProperty("p50_ms", percentile(sorted, .50));
-            result.addProperty("p95_ms", percentile(sorted, .95));
-            result.addProperty("p99_ms", percentile(sorted, .99));
+            result.addProperty("fps_metrics_comparable", !FUNCTIONAL && completed);
+            if (!FUNCTIONAL) {
+                result.addProperty("p50_ms", percentile(sorted, .50));
+                result.addProperty("p95_ms", percentile(sorted, .95));
+                result.addProperty("p99_ms", percentile(sorted, .99));
+            }
             result.addProperty("addon_loaded", addonLoaded); result.addProperty("addon_file", addonFile);
             result.addProperty("addon_sha256", addonSha);
             result.addProperty("probe_file", probeFile); result.addProperty("probe_sha256", probeSha);
             result.addProperty("options_sha256", optionsSha);
             result.addProperty("oculus_config_sha256", oculusSha);
+            result.addProperty("field_config_sha256_at_world_start", fieldConfigShaAtWorldStart);
+            result.addProperty("field_config_sha256_at_end", fieldConfigShaAtEnd);
+            result.addProperty("initial_live_option_state", initialOptionState);
             result.addProperty("window_width", windowWidth); result.addProperty("window_height", windowHeight);
             result.add("options", options);
             result.addProperty("shader_at_sample_start", shaderStart);
@@ -359,6 +513,7 @@ public final class PixelmonFpsProbe {
             result.addProperty("entity_battle_frames", entityBattleFrames);
             result.addProperty("field_battle_field_observed", fieldBattleFieldObserved);
             result.add("phase_transitions", phaseTransitions);
+            result.addProperty("phase_transitions_truncated", phaseTransitionsTruncated);
             result.add("field_main", bucketJson(0)); result.add("field_shadow", bucketJson(1));
             result.add("battle_main", bucketJson(2)); result.add("battle_shadow", bucketJson(3));
             result.addProperty("field_walk_main_layers", fieldWalkMain);
@@ -372,6 +527,16 @@ public final class PixelmonFpsProbe {
             result.addProperty("context_underflow", contextUnderflow);
             result.addProperty("world_pass_underflow", worldPassUnderflow);
             result.addProperty("world_pass_leaked_at_frame_end", worldPassLeakedAtFrameEnd);
+            if (FUNCTIONAL) {
+                result.addProperty("option_read_error", optionReadError);
+                result.addProperty("option_segments_truncated", optionSegmentsTruncated
+                        || (currentOptionState >= 0 && completedOptionSegments >= MAX_OPTION_SEGMENTS));
+                JsonArray segments = new JsonArray();
+                for (var segment : optionSegments) segments.add(segment);
+                if (currentOptionState >= 0 && completedOptionSegments < MAX_OPTION_SEGMENTS)
+                    segments.add(optionSegmentSnapshot(now, false));
+                result.add("option_segments", segments);
+            }
             result.addProperty("screenshot_requested", screenshotRequested);
             result.addProperty("screenshot_callback_received", screenshotCallback);
             result.addProperty("screenshot_saved", screenshotSaved);
