@@ -22,7 +22,7 @@ class Store:
           id TEXT PRIMARY KEY, guild TEXT NOT NULL, channel TEXT NOT NULL, author TEXT NOT NULL,
           question TEXT NOT NULL, created REAL NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL,
           decision TEXT, parts TEXT, sent_parts INTEGER NOT NULL DEFAULT 0, ticket INTEGER,
-          origin_ticket INTEGER);
+          origin_ticket INTEGER, retry_root TEXT);
         CREATE TABLE IF NOT EXISTS tickets (
           id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, title TEXT NOT NULL,
           status TEXT NOT NULL DEFAULT 'suspected', snapshot TEXT NOT NULL,
@@ -37,7 +37,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS reply_links (
           message TEXT PRIMARY KEY, ticket INTEGER NOT NULL, author TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS retry_links (
-          message TEXT PRIMARY KEY, original TEXT NOT NULL, author TEXT NOT NULL);
+          message TEXT PRIMARY KEY, original TEXT NOT NULL, author TEXT NOT NULL,
+          claimed_by TEXT, root TEXT);
         CREATE TABLE IF NOT EXISTS message_sources (
           message TEXT PRIMARY KEY, snapshot TEXT NOT NULL, labels TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notification_deliveries (
@@ -47,6 +48,14 @@ class Store:
         """)
         if 'origin_ticket' not in {row['name'] for row in self.db.execute('PRAGMA table_info(messages)')}:
             self.db.execute('ALTER TABLE messages ADD COLUMN origin_ticket INTEGER')
+        if 'retry_root' not in {row['name'] for row in self.db.execute('PRAGMA table_info(messages)')}:
+            self.db.execute('ALTER TABLE messages ADD COLUMN retry_root TEXT')
+        if 'claimed_by' not in {row['name'] for row in self.db.execute('PRAGMA table_info(retry_links)')}:
+            self.db.execute('ALTER TABLE retry_links ADD COLUMN claimed_by TEXT')
+        if 'root' not in {row['name'] for row in self.db.execute('PRAGMA table_info(retry_links)')}:
+            self.db.execute('ALTER TABLE retry_links ADD COLUMN root TEXT')
+        self.db.execute('UPDATE retry_links SET root=original WHERE root IS NULL')
+        self.db.commit()
         path.chmod(0o600)
 
     def bind(self, cfg: Config):
@@ -57,7 +66,8 @@ class Store:
             if (row['guild'],row['channel']) != (str(cfg.guild_id),str(cfg.channel_id)):
                 raise ValueError("Database belongs to another guild/channel; choose a new database")
 
-    def reserve(self, cfg: Config, message: str, author: str, question: str, now=None, origin_ticket=None):
+    def reserve(self, cfg: Config, message: str, author: str, question: str, now=None,
+                origin_ticket=None, retry_root=None):
         now = time.time() if now is None else now
         day = datetime.fromtimestamp(now, ZoneInfo("Asia/Seoul")).date().isoformat()
         with self.db:
@@ -75,8 +85,8 @@ class Store:
                 return "daily_limit"
             if self.db.execute("SELECT COUNT(*) FROM messages WHERE status='processing'").fetchone()[0] >= cfg.max_parallel_requests:
                 return "busy"
-            self.db.execute("INSERT INTO messages(id,guild,channel,author,question,created,day,status,origin_ticket) VALUES(?,?,?,?,?,?,?,'processing',?)",
-                            (message,str(cfg.guild_id),str(cfg.channel_id),author,question,now,day,origin_ticket))
+            self.db.execute("INSERT INTO messages(id,guild,channel,author,question,created,day,status,origin_ticket,retry_root) VALUES(?,?,?,?,?,?,?,'processing',?,?)",
+                            (message,str(cfg.guild_id),str(cfg.channel_id),author,question,now,day,origin_ticket,retry_root))
         return "accepted"
 
     def history(self, author: str, before: float):
@@ -94,6 +104,7 @@ class Store:
         # A service instance owns all in-flight work; setup runs once before receiving messages.
         with self.db:
             self._recover_processing(float('inf'))
+            self.db.execute('UPDATE retry_links SET claimed_by=NULL WHERE claimed_by IS NOT NULL')
 
     def ticket_for_reply(self, reference: str, author: str):
         row = self.db.execute("""SELECT t.id FROM tickets t JOIN (
@@ -120,23 +131,48 @@ class Store:
 
     def link_retry(self, message: str, original: str, author: str):
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO retry_links VALUES(?,?,?)", (message,original,author))
+            row = self.db.execute('SELECT COALESCE(retry_root,id) AS root FROM messages WHERE id=? AND author=?',
+                                  (original,author)).fetchone()
+            if row:
+                self.db.execute("INSERT OR IGNORE INTO retry_links(message,original,author,root) VALUES(?,?,?,?)",
+                                (message,original,author,row['root']))
 
     def retry_question(self, reference: str, author: str):
-        row = self.db.execute("""SELECT original.question, original.origin_ticket FROM retry_links r
+        row = self.db.execute("""SELECT original.question, original.origin_ticket, r.root FROM retry_links r
           JOIN messages original ON original.id=r.original
           WHERE r.message=? AND r.author=? AND original.author=?
+          AND r.claimed_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM retry_links busy
+            WHERE busy.root=r.root AND busy.claimed_by IS NOT NULL)
           AND original.decision IS NULL AND original.status IN ('ready','sent')
           AND (original.origin_ticket IS NULL OR EXISTS (
             SELECT 1 FROM tickets t JOIN messages m ON m.ticket=t.id
             WHERE t.id=original.origin_ticket AND m.author=original.author
             AND t.status IN ('suspected','investigating','needs_information')))""",
           (reference,author,author)).fetchone()
-        return {'question':row['question'], 'ticket':row['origin_ticket']} if row else None
+        return {'question':row['question'], 'ticket':row['origin_ticket'], 'root':row['root']} if row else None
 
-    def consume_retry(self, reference: str, author: str):
+    def claim_retry(self, reference: str, author: str, claim: str):
         with self.db:
-            self.db.execute('DELETE FROM retry_links WHERE message=? AND author=?',(reference,author))
+            self.db.execute('BEGIN IMMEDIATE')
+            retry = self.retry_question(reference,author)
+            if retry is None:
+                return None
+            updated = self.db.execute('UPDATE retry_links SET claimed_by=? WHERE message=? AND author=? AND claimed_by IS NULL',
+                                      (claim,reference,author))
+            return retry if updated.rowcount == 1 else None
+
+    def release_retry(self, reference: str, author: str, claim: str):
+        with self.db:
+            self.db.execute('UPDATE retry_links SET claimed_by=NULL WHERE message=? AND author=? AND claimed_by=?',
+                            (reference,author,claim))
+
+    def consume_retry(self, reference: str, author: str, claim: str):
+        with self.db:
+            row = self.db.execute('SELECT root FROM retry_links WHERE message=? AND author=? AND claimed_by=?',
+                                  (reference,author,claim)).fetchone()
+            if row:
+                self.db.execute('DELETE FROM retry_links WHERE root=? AND author=?',(row['root'],author))
 
     def finish(self, message: str, decision: Decision, snapshot: str, source_labels: list[str], related_ticket=None):
         now = time.time()

@@ -44,13 +44,11 @@ class Advisor:
         current = self.knowledge.search([question], limit=10)
         previous = next((item['question'] for item in reversed(history)
                          if not item['question'].startswith('PSA-')), None)
-        if previous:
+        contextual = re.search(r'^(?:그|이|저|재료|어디|어떻게|몇)',question)
+        if previous and contextual:
             context = self.knowledge.search([previous], limit=3)
-            # Keep the current question's best match, then bring a few prior-topic
-            # sources forward for elliptical follow-ups without flooding the answer.
-            contextual = re.search(r'^(?:그|이|저|재료|어디|어떻게|몇)', question)
-            candidates = ([*current[:1], *context, *current[1:]] if contextual
-                          else [*current[:7], *context, *current[7:]])
+            # Bring a few prior-topic sources forward only for elliptical follow-ups.
+            candidates = [*current[:1], *context, *current[1:]]
             sources, seen = [], set()
             for source in candidates:
                 if source['id'] not in seen:
@@ -87,7 +85,7 @@ class Advisor:
             answer_without_urls = answer_without_urls.replace(url, '')
         if (any(s['path'] in answer_without_urls for s in sources)
                 or re.search(r'(?<![A-Za-z0-9_])[A-Za-z0-9_./-]+\.(?:js|snbt)(?![A-Za-z0-9_])',answer_without_urls)
-                or re.search(r'(?<![\w/])(?:kubejs|operator-notes|patchouli_books|server_scripts|startup_scripts|client_scripts|customMachines|powerfulMachines|tooltips|recipes)/[A-Za-z0-9_./-]+',answer_without_urls)):
+                or re.search(r'(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/)*(?:kubejs|operator-notes|patchouli_books|server_scripts|startup_scripts|client_scripts|customMachines|powerfulMachines|tooltips|recipes|data|assets|lang)/[A-Za-z0-9_./-]+\.(?:js|json|snbt|md|txt|toml)(?![A-Za-z0-9_])',answer_without_urls)):
             raise ValueError('answer includes an internal source path')
         if result.category == "guidance" and not result.source_ids:
             result.category = "needs_information"

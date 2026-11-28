@@ -263,7 +263,7 @@ class Fixture(unittest.TestCase):
 
     def test_short_pronoun_followup_searches_recent_topic_only(self):
         async def run():
-            docs=list(document_chunks('operator-notes/red-wine.md','레드 와인 vinery:red_wine red wine'))
+            docs=list(document_chunks('operator-notes/red-wine.md','레드 와인 품질 숙성 vinery:red_wine red wine'))
             docs+=list(document_chunks('operator-notes/stone.md','돌곡괭이 stone_pickaxe'))
             self.cfg.knowledge.write_text(json.dumps({'manifest':{'snapshot_id':'s1','captured_at':'2026-11-14','kind':'static_pack_sources_not_live_world'},'documents':docs}))
             parse=AsyncMock(return_value=SimpleNamespace(output_parsed=decision()))
@@ -276,9 +276,13 @@ class Fixture(unittest.TestCase):
                 {'question':'PSA-0001 운영자 확인 요청','answer':'와인 종류를 알려 주세요.'}])
             sources=json.loads(parse.await_args.kwargs['input'])['sources']
             self.assertIn('operator-notes/red-wine.md',[s['path'] for s in sources])
+            await advisor.answer('품질을 올리는 방법', [{'question':'레드 와인 제작법','answer':'...'}])
+            sources=json.loads(parse.await_args.kwargs['input'])['sources']
+            self.assertEqual(sources[0]['path'],'operator-notes/red-wine.md')
             await advisor.answer('돌곡괭이 제작법', [{'question':'레드 와인 제작법','answer':'...'}])
             sources=json.loads(parse.await_args.kwargs['input'])['sources']
             self.assertEqual(sources[0]['path'],'operator-notes/stone.md')
+            self.assertNotIn('operator-notes/red-wine.md',[s['path'] for s in sources])
         asyncio.run(run())
 
     def test_korean_inflections_and_machine_sources_rank_above_translation_names(self):
@@ -334,7 +338,8 @@ class Fixture(unittest.TestCase):
     def test_ai_rejects_internal_paths_in_model_answer(self):
         async def run():
             for path in ('recipes/stone.js','kubejs/server_scripts/recipes/addMiscRecipes.js',
-                         'customMachines/agingCask.js','qualityWasher.js'):
+                         'customMachines/agingCask.js','qualityWasher.js',
+                         'data/society/recipes/x.json','assets/society/lang/ko_kr.json'):
                 d=decision(source_ids=[self.document['id']]);d.answer=f'근거는 {path}입니다.'
                 parse=AsyncMock(return_value=SimpleNamespace(output_parsed=d))
                 advisor=Advisor('test',Knowledge(self.cfg.knowledge),SimpleNamespace(responses=SimpleNamespace(parse=parse)))
@@ -399,6 +404,27 @@ class Fixture(unittest.TestCase):
         self.assertIsNone(self.store.retry_question('900','alice'))
         self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM retry_links').fetchone()[0],0)
         self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM message_sources').fetchone()[0],0)
+
+    def test_retry_claim_is_atomic_and_released_on_restart(self):
+        self.store.reserve(self.cfg,'1','alice','숙성 방법',1000)
+        self.store.fail('1');self.store.sent_part('1')
+        self.store.link_retry('900','1','alice')
+        self.store.reserve(self.cfg,'2','alice','숙성 방법',1040,retry_root='1')
+        self.store.fail('2');self.store.sent_part('2')
+        self.store.link_retry('901','2','alice')
+        self.assertEqual(self.store.claim_retry('900','alice','2')['question'],'숙성 방법')
+        second=Store(self.cfg.database)
+        self.assertIsNone(second.claim_retry('901','alice','3'))
+        self.store.release_retry('900','alice','2')
+        self.assertEqual(second.claim_retry('901','alice','3')['question'],'숙성 방법')
+        second.db.close()
+        restarted=Store(self.cfg.database)
+        restarted.recover_processing()
+        self.assertEqual(restarted.claim_retry('901','alice','4')['question'],'숙성 방법')
+        restarted.consume_retry('901','alice','4')
+        self.assertIsNone(restarted.retry_question('900','alice'))
+        self.assertIsNone(restarted.retry_question('901','alice'))
+        restarted.db.close()
 
     def test_bot_retry_reply_reuses_saved_question_without_retyping(self):
         from psa_support.bot import SupportBot
