@@ -73,6 +73,7 @@ public final class PixelmonFpsProbe {
     private static int localBattleFrames, spectatingFrames, entityBattleFrames;
     private static int localBattleLayersMain, spectatingLayersMain, entityBattleLayersMain;
     private static int pokemonMain, pokemonShadow, otherMain, otherShadow, contextUnderflow;
+    private static int worldPassDepth, worldPassUnderflow, worldPassLeakedAtFrameEnd;
     private static int windowWidth, windowHeight;
 
     // Forge constructs the @Mod class reflectively; it requires public access.
@@ -84,7 +85,20 @@ public final class PixelmonFpsProbe {
     }
 
     private static boolean worldRender() {
-        return activeWorld() && Minecraft.m_91087_().f_91080_ == null;
+        // The battle UI itself extends Screen, while GameRenderer still draws
+        // the world behind it. The LevelRenderer mixin marks only that pass;
+        // inventory/summary preview models remain outside it.
+        return activeWorld() && worldPassDepth > 0;
+    }
+
+    public static void worldPassBegin() {
+        if (ENABLED) worldPassDepth++;
+    }
+
+    public static void worldPassEnd() {
+        if (!ENABLED) return;
+        if (worldPassDepth == 0) worldPassUnderflow++;
+        else worldPassDepth--;
     }
 
     private static boolean localBattle() {
@@ -183,6 +197,10 @@ public final class PixelmonFpsProbe {
             clearFrameObservations();
             return;
         }
+        if (worldPassDepth != 0) {
+            worldPassLeakedAtFrameEnd++;
+            worldPassDepth = 0;
+        }
         frameIndex++;
         if (worldStart == 0) {
             worldStart = now;
@@ -225,7 +243,7 @@ public final class PixelmonFpsProbe {
         clearFrameObservations();
         // Screenshot evidence needs a field Pokemon rendered in the recent
         // main world pass; a cumulative hit or GUI model is insufficient.
-        if (completed && !screenshotRequested && worldRender()
+        if (completed && !screenshotRequested && Minecraft.m_91087_().f_91080_ == null
                 && frameIndex - lastFieldFrame <= 2) {
             screenshotRequested = true;
             try {
@@ -352,6 +370,8 @@ public final class PixelmonFpsProbe {
             result.addProperty("pokemon_main", pokemonMain); result.addProperty("pokemon_shadow", pokemonShadow);
             result.addProperty("other_main", otherMain); result.addProperty("other_shadow", otherShadow);
             result.addProperty("context_underflow", contextUnderflow);
+            result.addProperty("world_pass_underflow", worldPassUnderflow);
+            result.addProperty("world_pass_leaked_at_frame_end", worldPassLeakedAtFrameEnd);
             result.addProperty("screenshot_requested", screenshotRequested);
             result.addProperty("screenshot_callback_received", screenshotCallback);
             result.addProperty("screenshot_saved", screenshotSaved);
