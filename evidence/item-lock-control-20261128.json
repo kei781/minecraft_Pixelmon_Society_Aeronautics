@@ -1,0 +1,33 @@
+{
+  "scope": "Linux shell/tmux process-control fixture; no Minecraft or real server mutation",
+  "control_sha256": "7ce640acf92d3ee74367d498b84386ce3e5b6064eafce960565beca115b6c325",
+  "test_source_sha256": "de9afc0dfa6cd8a4275393955b0436b4c52bd76f77f9db797d8ff16878d22b5f",
+  "original_live_control_sha256": "164b70a17f5fa20d691d2dc8286d5c6571d6aa0909867a12477ff4dea3b152f4",
+  "linux_tests": {
+    "tests_run": 11,
+    "skipped": 0,
+    "result": "PASS",
+    "cases": [
+      "test_concurrent_start_preserves_live_console_and_releases_lock",
+      "test_declared_missing_item_lock_refused_after_relock",
+      "test_declared_module_removed_and_relocked_does_not_downgrade_to_313",
+      "test_foreign_session_is_not_stopped",
+      "test_pinned_item_lock_starts_and_stops",
+      "test_pinned_optional_module_fixture_starts_and_stops",
+      "test_relocked_but_unpinned_optional_module_is_not_started",
+      "test_start_does_not_accept_eula_implicitly",
+      "test_symlink_item_lock_refused",
+      "test_tampered_item_lock_refused_even_after_relock",
+      "test_undeclared_item_lock_refused"
+    ],
+    "raw_log": "test_concurrent_start_preserves_live_console_and_releases_lock (test_server_control_linux.ServerControlTest.test_concurrent_start_preserves_live_console_and_releases_lock) ... ok\ntest_declared_missing_item_lock_refused_after_relock (test_server_control_linux.ServerControlTest.test_declared_missing_item_lock_refused_after_relock) ... ok\ntest_declared_module_removed_and_relocked_does_not_downgrade_to_313 (test_server_control_linux.ServerControlTest.test_declared_module_removed_and_relocked_does_not_downgrade_to_313) ... ok\ntest_foreign_session_is_not_stopped (test_server_control_linux.ServerControlTest.test_foreign_session_is_not_stopped) ... ok\ntest_pinned_item_lock_starts_and_stops (test_server_control_linux.ServerControlTest.test_pinned_item_lock_starts_and_stops) ... ok\ntest_pinned_optional_module_fixture_starts_and_stops (test_server_control_linux.ServerControlTest.test_pinned_optional_module_fixture_starts_and_stops) ... ok\ntest_relocked_but_unpinned_optional_module_is_not_started (test_server_control_linux.ServerControlTest.test_relocked_but_unpinned_optional_module_is_not_started) ... ok\ntest_start_does_not_accept_eula_implicitly (test_server_control_linux.ServerControlTest.test_start_does_not_accept_eula_implicitly) ... ok\ntest_symlink_item_lock_refused (test_server_control_linux.ServerControlTest.test_symlink_item_lock_refused) ... ok\ntest_tampered_item_lock_refused_even_after_relock (test_server_control_linux.ServerControlTest.test_tampered_item_lock_refused_even_after_relock) ... ok\ntest_undeclared_item_lock_refused (test_server_control_linux.ServerControlTest.test_undeclared_item_lock_refused) ... ok\n\n----------------------------------------------------------------------\nRan 11 tests in 0.956s\n\nOK\n"
+  },
+  "mac_python_regressions": {
+    "tests_run": 207,
+    "skipped": 16,
+    "failures": 0,
+    "errors": 0
+  },
+  "java_feature_unchanged_from_reviewed_commit": "dbb8f8b2825a5b85785b1c1a5e3f57d431d2f95f",
+  "java_module_sha256": "7ea8a2f122a1e08f6a69119a7c7221091f2b897fc597d68c72818ae8f5890ef1"
+}

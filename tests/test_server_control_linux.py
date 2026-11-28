@@ -146,3 +146,58 @@ class ServerControlTest(unittest.TestCase):
         stopped = self.control("stop")
         self.assertEqual(stopped.returncode, 0, stopped.stdout+stopped.stderr)
         self.assertEqual(self.control("status").stdout.strip(),"Stopped")
+
+    def prepare_item_lock_fixture(self):
+        module = os.environ.get("PSA_QA_DATAPACK_MODULE")
+        target = os.environ.get("PSA_QA_SERIALIZER_TARGET")
+        item = os.environ.get("PSA_QA_ITEM_LOCK_MODULE")
+        if not module or not target or not item: self.skipTest("Pinned artifact inputs not provided")
+        self.prepare_optional_module_fixture(Path(module).read_bytes(),Path(target).read_bytes())
+        path=self.profile/"mods/PSA-Item-Lock-1.0.jar";path.write_bytes(Path(item).read_bytes())
+        profile=json.loads((self.profile/".psa-forge-candidate.json").read_text())
+        profile.update(top_level_mod_jars=315,item_lock_compatibility={
+            "path":"mods/PSA-Item-Lock-1.0.jar","sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+            "server_only":True,"source":"compat/item-lock"})
+        (self.profile/".psa-forge-candidate.json").write_text(json.dumps(profile))
+        self.relock_fixture()
+        self.addCleanup(lambda: subprocess.run(self.tmux+["kill-server"],capture_output=True))
+        return path
+
+    def relock_fixture(self):
+        (self.profile/".psa-mods.sha256").write_text("".join(
+            hashlib.sha256(p.read_bytes()).hexdigest()+"  mods/"+p.name+"\n"
+            for p in sorted((self.profile/"mods").glob("*.jar"))))
+
+    def assert_not_started(self, message):
+        result=self.control("start")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(message,result.stderr)
+        self.assertNotEqual(subprocess.run(self.tmux+["has-session","-t","server"],capture_output=True).returncode,0)
+
+    def test_pinned_item_lock_starts_and_stops(self):
+        self.prepare_item_lock_fixture()
+        result=self.control("start")
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(self.control("status").stdout.strip(),"Running")
+        self.assertEqual(self.control("stop").returncode,0)
+        self.assertEqual(self.control("status").stdout.strip(),"Stopped")
+
+    def test_undeclared_item_lock_refused(self):
+        self.prepare_item_lock_fixture()
+        p=self.profile/".psa-forge-candidate.json";data=json.loads(p.read_text())
+        data.pop("item_lock_compatibility");p.write_text(json.dumps(data))
+        self.assert_not_started("Exact server-only item lock declaration required")
+
+    def test_tampered_item_lock_refused_even_after_relock(self):
+        path=self.prepare_item_lock_fixture();path.write_bytes(b"not the reviewed item lock")
+        self.relock_fixture()
+        self.assert_not_started("Pinned server-only item lock module differs")
+
+    def test_declared_missing_item_lock_refused_after_relock(self):
+        self.prepare_item_lock_fixture().unlink();self.relock_fixture()
+        self.assert_not_started("Regular pinned item lock module required")
+
+    def test_symlink_item_lock_refused(self):
+        path=self.prepare_item_lock_fixture();path.unlink()
+        path.symlink_to(Path(os.environ["PSA_QA_ITEM_LOCK_MODULE"]).resolve());self.relock_fixture()
+        self.assert_not_started("Regular pinned item lock module required")

@@ -76,6 +76,12 @@ official→SRG 매핑, ForgeAutoRenamingTool과 Java 17을 명시적으로 받�
 ## 운영 반영
 
 서버가 정상 저장된 뒤 JAR을 `mods`에 추가하고 정상 재시작해야 기능이 활성화된다.
+기존 314개 운영 모드에 추가하면 총 315개다. `server-control.sh`는 검토된 아이템 잠금
+JAR의 정확한 SHA256과 `item_lock_compatibility` 선언을 확인한다. 프로필의 총 개수와
+`.psa-mods.sha256`도 함께 갱신해야 하며 기존 모드의 해시는 유지한다. 선언 누락,
+파일 변조·누락, 심볼릭 링크는 시작을 거부한다. 새 모드가 없는 기존 313/314개 구성도
+계속 지원한다. 별도 Linux tmux·셸 제어 검사 11개와 증거는
+`evidence/item-lock-control-20261128.json`에 기록했다. 이 검사는 Minecraft 실행 검사가 아니다.
 운영 서버 중단·재시작은 검사 서버 실행과 별개의 작업이다. 실제 반영 여부는 배포
 기록과 `/itemlock` 명령 등록 확인으로 구분한다.
 

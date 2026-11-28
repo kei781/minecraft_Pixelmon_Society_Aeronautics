@@ -31,13 +31,26 @@ expected = {"path": "mods/PSA-Datapack-Sync-Compat-0.1.jar",
     "server_only": True, "source": "compat/datapack-sync",
     "target_sha256": "fe77df10d803e08c95b9d47608444982629d2a426d1f74ac41ec569eb8fe96a8"}
 profile = json.loads(Path(".psa-forge-candidate.json").read_text())
+item_lock_expected = {"path": "mods/PSA-Item-Lock-1.0.jar",
+    "sha256": "7ea8a2f122a1e08f6a69119a7c7221091f2b897fc597d68c72818ae8f5890ef1",
+    "server_only": True, "source": "compat/item-lock"}
+item_lock = Path(item_lock_expected["path"])
+extra_mods = 0
+if item_lock.exists() or item_lock.is_symlink() or profile.get("item_lock_compatibility") is not None:
+    if profile.get("item_lock_compatibility") != item_lock_expected:
+        raise SystemExit("Exact server-only item lock declaration required")
+    if Path("mods").is_symlink() or item_lock.is_symlink() or not item_lock.is_file():
+        raise SystemExit("Regular pinned item lock module required")
+    if hashlib.sha256(item_lock.read_bytes()).hexdigest() != item_lock_expected["sha256"]:
+        raise SystemExit("Pinned server-only item lock module differs")
+    extra_mods = 1
 module = Path(expected["path"])
 if not module.exists() and not module.is_symlink() and profile.get("datapack_sync_compatibility") is None:
-    if profile.get("top_level_mod_jars", 313) != 313:
+    if profile.get("top_level_mod_jars", 313) != 313 + extra_mods:
         raise SystemExit("Declared server-only datapack module missing")
-    print(313)
+    print(313 + extra_mods)
     raise SystemExit(0)
-if profile.get("top_level_mod_jars") != 314 or profile.get("datapack_sync_compatibility") != expected:
+if profile.get("top_level_mod_jars") != 314 + extra_mods or profile.get("datapack_sync_compatibility") != expected:
     raise SystemExit("Exact server-only datapack module declaration required")
 if Path("mods").is_symlink():
     raise SystemExit("Regular mod directory required")
@@ -46,7 +59,7 @@ for name, wanted in [(expected["path"], expected["sha256"]),
     path = Path(name)
     if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != wanted:
         raise SystemExit("Pinned server-only datapack module or target differs")
-print(314)
+print(314 + extra_mods)
 PY
     )
     [[ "$(find mods -maxdepth 1 -type f -name '*.jar' | wc -l)" -eq "$expected_mods" ]] || { echo 'Unexpected mod inventory' >&2; exit 1; }
