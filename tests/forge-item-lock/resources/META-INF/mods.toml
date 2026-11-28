@@ -1,0 +1,13 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="psa_item_lock_test"
+version="1.0.0"
+displayName="PSA Item Lock Native Probe (test only)"
+[[dependencies.psa_item_lock_test]]
+modId="psa_item_lock"
+mandatory=true
+versionRange="[1.0.0]"
+ordering="AFTER"
+side="SERVER"
