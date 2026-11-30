@@ -62,4 +62,6 @@ class MistralBoundaryTests(unittest.TestCase):
             self.client._complete({"model": "test"}, 5)
         request = send.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
+        self.assertNotIn("Authorization", request.headers)
+        self.assertIn("Authorization", request.unredirected_hdrs)
         self.assertNotIn(b"test-secret", request.data)

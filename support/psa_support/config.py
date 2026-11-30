@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Config(BaseModel):
@@ -14,6 +14,14 @@ class Config(BaseModel):
     daily_request_limit: int = Field(default=200, ge=1, le=10000)
     user_cooldown_seconds: int = Field(default=20, ge=1, le=3600)
     max_parallel_requests: int = Field(default=2, ge=1, le=4)
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_retired_codex_paths(cls, value):
+        if isinstance(value, dict):
+            value = {key: item for key, item in value.items()
+                     if key not in ("codex_bin", "codex_home")}
+        return value
 
     @field_validator("model")
     @classmethod

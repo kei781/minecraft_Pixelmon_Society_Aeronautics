@@ -55,9 +55,9 @@ class MistralClient:
         request = urllib.request.Request(
             ENDPOINT,
             data=json.dumps(body, ensure_ascii=False).encode(),
-            headers={"Authorization": f"Bearer {self.api_key}",
-                     "Content-Type": "application/json"},
+            headers={"Content-Type": "application/json"},
         )
+        request.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)

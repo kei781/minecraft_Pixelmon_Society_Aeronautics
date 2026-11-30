@@ -62,6 +62,12 @@ API 키는 서비스 환경 파일에서만 읽으며, 모델에 셸·게임 서
 `/opt/psa-support/knowledge.json`으로 설정한다. JSON 파일은 root:psa-support 0640이다.
 관리자가 생성한 스냅샷을 `/opt/psa-support/knowledge.json`에 root:psa-support 0640으로 설치한다.
 환경 파일에 `DISCORD_BOT_TOKEN=...`와 `MISTRAL_API_KEY=...`를 넣고 root:root 0600으로 저장한다.
+기존 Codex 설치에서 전환할 때는 서비스를 중지하고 이전 설정·환경 파일을 백업한다.
+`/etc/psa-support.json`에서 `codex_bin`, `codex_home`을 삭제하고 모델을
+`deepseek-v4-1-flash-1017`로 바꾼다. 새 코드는 두 오래된 설정 키를 읽어도 무시하지만,
+운영 설정에서도 제거한다. 기존 `codex-auth` 인증 디렉터리와 `/opt/psa-support/bin`의
+Codex 실행 파일은 봇이 접근할 수 없는 root 전용 백업 위치로 옮긴 뒤 서비스가 정상 동작하는지
+확인한다. 최종적으로 이전 로그인은 폐기한다.
 
 Discord 새 전용 봇을 생성하고 초대할 때 Administrator 권한은 주지 않는다.
 @everyone 기본 권한이 상속되므로 봇 역할의 권한 0만으로는 채널이 차단되지 않는다.

@@ -11,6 +11,7 @@ fi
 install -d -m 0755 /opt/psa-support
 install -d -o psa-support -g psa-support -m 0700 /var/lib/psa-support
 cp -R psa_support /opt/psa-support/
+rm -f /opt/psa-support/psa_support/codex_client.py
 install -m 0644 pyproject.toml requirements.lock /opt/psa-support/
 /usr/bin/python3 -m venv /opt/psa-support/.venv
 /opt/psa-support/.venv/bin/python -m pip install --require-hashes -r /opt/psa-support/requirements.lock
