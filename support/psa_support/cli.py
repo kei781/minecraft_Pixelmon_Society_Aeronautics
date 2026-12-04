@@ -43,8 +43,9 @@ def main():
         knowledge = Knowledge(cfg.knowledge)
         print(json.dumps({'config_valid':True,'documents':len(knowledge.documents),
                           'snapshot_id':knowledge.manifest['snapshot_id'],
-                          'credentials_present': {key:bool(os.environ.get(key)) for key in
-                                                  ('DISCORD_BOT_TOKEN','MISTRAL_API_KEY')}}))
+                          'provider':'chatgpt_codex',
+                          'codex_binary_present':cfg.codex_bin.is_file(),
+                          'discord_token_present':bool(os.environ.get('DISCORD_BOT_TOKEN'))}))
         return
     if args.command == 'search':
         print(json.dumps(Knowledge(cfg.knowledge).search([args.query]),ensure_ascii=False,indent=2))

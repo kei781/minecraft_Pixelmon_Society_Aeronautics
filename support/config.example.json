@@ -1,7 +1,9 @@
 {
   "guild_id": "REPLACE_WITH_SERVER_ID",
   "channel_id": "REPLACE_WITH_SUPPORT_CHANNEL_ID",
-  "model": "deepseek-v4-1-flash-1017",
+  "model": "gpt-6.1-sol",
+  "codex_bin": "/opt/psa-support/bin/codex",
+  "codex_home": "/var/lib/psa-support/codex-auth",
   "database": "state/support.db",
   "knowledge": "state/knowledge.json",
   "daily_request_limit": 200,

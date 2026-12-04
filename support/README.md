@@ -9,7 +9,8 @@
 - 서버 ID + 채널 ID를 AI 호출·내용 읽기·저장 전에 비교한다. DM, 다른 채널, 하위 스레드,
   다른 봇과 웹훅은 처리하지 않는다. Discord 역할도 해당 채널에만 View/Send/Read History를 허용한다.
 - 게임 서버 명령, SSH, RCON, 아이템/포켓몬 지급, 순간이동, 인벤토리 수정 도구는 없다.
-  Mistral Chat Completions에 도구를 제공하지 않고 `tool_choice=none`으로 호출한다.
+  공식 Codex CLI 0.164.0을 ChatGPT 구독 로그인으로 호출한다. API 키 인증과 다른 공급자로의 자동 전환은 없다.
+  셸·브라우저·앱·플러그인·하위 에이전트·웹 검색을 비활성화하고 읽기 전용 샌드박스를 사용한다.
   도구 호출이 응답에 나타나면 답변을 거부하며, JSON 스키마로 검증한 답변/분류 데이터만 소비한다.
 - 배포 서비스는 별도 Linux 계정으로 실행하고 `/home` 접근을 차단한다. Minecraft 프로세스와
   별도 서비스다. 야간 작업은 운영자가 제어하는 Codex 작업이며 Discord 봇에 개발 권한을 주지 않는다.
@@ -22,8 +23,8 @@
   기존 티켓에 연결하고 최신 운영자 질문을 문맥에 포함한다. 다른 사람의 티켓에는 자동 연결하지 않는다.
   티켓에 연결된 문의는 보존한다. `/새문의` 명령이나 첨부 이미지 분석은 아직 제공하지 않는다.
 - 입력 3,000자, 기본 동시 2건, 유저당 20초 간격, 한국 날짜 기준 하루 200건이다.
-  각 문의는 로컬 검색과 Mistral API 호출 1회이며 일시적인 시간 초과에는 1회 재시도한다.
-  API 사용량은 Mistral 구독의 월간 포함 할당량을 사용한다. 할당량/속도 제한 시 오류를 안내한다.
+  각 문의는 로컬 검색과 Codex 추론 1회이며 일시적인 시간 초과에는 1회 재시도한다.
+  ChatGPT 구독의 Codex 사용 한도를 사용한다. 한도/인증 오류 시 실패로 보관하며 유료 API로 전환하지 않는다.
 - 전송 대기 답변은 DB에 저장하고 재시작 후 재전송한다. Discord 전송 성공 직후 DB 기록 전에
   프로세스가 종료되면 동일 답변이 중복될 수 있다. 티켓은 메시지 ID로 중복 생성하지 않는다.
 - 처리 중 재시작하거나 응답 시간이 초과된 문의는 실패 안내를 전송 대기열에 넣는다. 자동으로 재처리하지 않으며
@@ -44,15 +45,15 @@ uv sync --frozen
 uv run psa-support snapshot --server /path/to/active/server --notes knowledge --output state/knowledge.json
 cp config.example.json config.json
 # config.json: 서버/채널 ID, 모델과 파일 경로를 설정한다.
-# DISCORD_BOT_TOKEN과 MISTRAL_API_KEY를 비공개 환경변수로 제공한다.
+# DISCORD_BOT_TOKEN만 비공개 환경변수로 제공하고 봇 전용 Codex 로그인을 완료한다.
 uv run psa-support --config config.json check
 uv run psa-support --config config.json run
 ```
 
-운영 문의 모델은 Mistral에서 제공하는 `deepseek-v4-1-flash-1017`이다.
-API 키는 서비스 환경 파일에서만 읽으며, 모델에 셸·게임 서버·브라우저 도구를 제공하지 않는다.
-운영 비밀 값은 `/etc/psa-support.env`에 root 소유 0600으로 저장한다.
-`config.json`, `.env`, `state/`, DB와 실제 서버 스냅샷은 Git에 넣지 않는다.
+운영 문의 모델은 `gpt-6.1-sol`이며 reasoning effort는 `medium`이다.
+답변 실행은 환경변수를 허용 목록으로 새로 만들어 Discord 토큰, API 키, SSH 에이전트를 전달하지 않는다.
+인증은 봇 전용 `codex_home`에 보관하며 개인 Codex 설정·프로젝트 지침을 답변에 로드하지 않는다.
+`config.json`, `.env`, `state/`, 인증 캐시, DB와 실제 서버 스냅샷은 Git에 넣지 않는다.
 
 ## N100 설치
 
@@ -61,13 +62,23 @@ API 키는 서비스 환경 파일에서만 읽으며, 모델에 셸·게임 서
 설정 `/etc/psa-support.json`의 database는 `/var/lib/psa-support/support.db`, knowledge는
 `/opt/psa-support/knowledge.json`으로 설정한다. JSON 파일은 root:psa-support 0640이다.
 관리자가 생성한 스냅샷을 `/opt/psa-support/knowledge.json`에 root:psa-support 0640으로 설치한다.
-환경 파일에 `DISCORD_BOT_TOKEN=...`와 `MISTRAL_API_KEY=...`를 넣고 root:root 0600으로 저장한다.
-기존 Codex 설치에서 전환할 때는 서비스를 중지하고 이전 설정·환경 파일을 백업한다.
-`/etc/psa-support.json`에서 `codex_bin`, `codex_home`을 삭제하고 모델을
-`deepseek-v4-1-flash-1017`로 바꾼다. 새 코드는 두 오래된 설정 키를 읽어도 무시하지만,
-운영 설정에서도 제거한다. 기존 `codex-auth` 인증 디렉터리와 `/opt/psa-support/bin`의
-Codex 실행 파일은 봇이 접근할 수 없는 root 전용 백업 위치로 옮긴 뒤 서비스가 정상 동작하는지
-확인한다. 최종적으로 이전 로그인은 폐기한다.
+환경 파일에 `DISCORD_BOT_TOKEN=...`만 넣고 root:root 0600으로 저장한다.
+공식 npm `@openai/codex@0.164.0`의 Linux x64 배포는 `@openai/codex@0.164.0-linux-x64`다.
+레지스트리의 `dist.integrity` SHA512를 검증한 네이티브 실행 파일을
+`/opt/psa-support/bin/codex`에 root:psa-support 0755로 설치한다.
+봇 전용 인증 디렉터리를 만들고 기기 코드로 직접 로그인한다. 인증 캐시를 채팅·Git·리뷰 자료에 넣지 않는다.
+
+```sh
+sudo install -d -o psa-support -g psa-support -m 0700 /var/lib/psa-support/codex-auth
+sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
+  CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login --device-auth
+sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
+  CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login status
+```
+
+`Logged in using ChatGPT`를 확인한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
+비공개 백업한 뒤 `model`, `codex_bin`, `codex_home`만 변경한다. 채널 ID, 제한,
+문의·티켓·재시도 기록과 자료 스냅샷은 유지한다. 봇 서비스만 재시작하고 Minecraft는 재시작하지 않는다.
 
 Discord 새 전용 봇을 생성하고 초대할 때 Administrator 권한은 주지 않는다.
 @everyone 기본 권한이 상속되므로 봇 역할의 권한 0만으로는 채널이 차단되지 않는다.
@@ -100,11 +111,11 @@ sudo -u psa-support /opt/psa-support/.venv/bin/psa-support --config /etc/psa-sup
 ```
 
 `resolved`는 실제 검증 및 필요한 운영 반영을 완료했을 때만 사용한다. 수정안만 준비된 경우 `investigating`으로 유지한다.
-결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이나 Mistral API 키가 없으면 시작하지 않는다.
+결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이 없으면 시작하지 않으며, Codex 로그인 오류 시 답변 성공으로 처리하지 않는다.
 `summary`는 Discord UTF-16 기준 1,400자 이내다. 같은 티켓의 신고자별 원 보고에 답장하고,
 그 답장 대상만 알림을 허용한다. `tickets` 출력은 원문·접수 시각·보고자 ID도 포함하며 원문은
 신뢰할 수 없는 사용자 자료로 표시한다. 감사 인사나 보상 요청은 열린 티켓을 다시 열지 않는다.
-실제 Discord/Mistral 연결 전에는 로컬 단위 검증을 운영 성공으로 표현하지 않는다.
+실제 Discord/ChatGPT 연결 전에는 로컬 단위 검증을 운영 성공으로 표현하지 않는다.
 
 ## 검증
 
@@ -114,4 +125,4 @@ uv run python -m unittest discover -s tests -v
 
 채널/DM 필터, 잘못된 설정 차단, 재시작 시 티켓/전송 대기 보존, 버전별 중복 접수,
 사용자별 문맥 분리, 입력/동시성 제한, 증거 없는 해결 처리 차단, 잘못된 AI 출처 거부를 검증한다.
-모의 AI/Discord 테스트는 실제 DeepSeek 응답 품질이나 Discord 수신 검증을 대신하지 않는다.
+모의 AI/Discord 테스트는 실제 ChatGPT 응답 품질이나 Discord 수신 검증을 대신하지 않는다.
