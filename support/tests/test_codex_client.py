@@ -4,7 +4,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from psa_support.codex_client import CodexClient, DISABLED_FEATURES
+from psa_support.codex_client import (CodexClient, CodexAuthenticationError,
+                                     CodexUsageLimitError, CODEX_VERSION)
 from psa_support.models import Plan
 
 
@@ -45,8 +46,10 @@ class CodexBoundaryTests(unittest.TestCase):
         self.assertIn('approval_policy="never"',cmd)
         self.assertIn('forced_login_method="chatgpt"',cmd)
         self.assertIn('model_provider="openai"',cmd)
-        for feature in ('shell_tool','apps','plugins','hooks','browser_use','computer_use','multi_agent'):
-            self.assertIn(feature,DISABLED_FEATURES)
+        disabled={cmd[i+1] for i,arg in enumerate(cmd[:-1]) if arg=='--disable'}
+        self.assertTrue({'shell_tool','unified_exec','apps','plugins','hooks','browser_use',
+                         'browser_use_external','computer_use','multi_agent'} <= disabled)
+        self.assertIn('web_search="disabled"',cmd)
         self.assertNotIn('--dangerously-bypass-approvals-and-sandbox',cmd)
 
     def test_real_subprocess_transport_and_schema(self):
@@ -54,6 +57,8 @@ class CodexBoundaryTests(unittest.TestCase):
 question=sys.stdin.read()
 assert 'DISCORD_BOT_TOKEN' not in os.environ
 assert '$(touch' in question
+disabled={sys.argv[i+1] for i,arg in enumerate(sys.argv[:-1]) if arg=='--disable'}
+assert {'shell_tool','unified_exec','apps','plugins','hooks','browser_use','browser_use_external','computer_use','multi_agent'} <= disabled
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'queries':['stone_pickaxe']})}}))
 print(json.dumps({'type':'turn.completed'}))
 ''')
@@ -70,6 +75,25 @@ print(json.dumps({'type':'turn.completed'}))
         self.fake('raise SystemExit(1)')
         with self.assertRaises(RuntimeError):
             asyncio.run(self.client.parse(model='test',instructions='policy',input='q',text_format=Plan))
+
+    def test_error_classification_retains_no_provider_text(self):
+        for message,kind in [('Your usage limit reached: secret question',CodexUsageLimitError),
+                             ('401 unauthorized: secret credential',CodexAuthenticationError)]:
+            event={'type':'turn.failed','error':{'message':message}}
+            self.fake('import json\nprint(json.dumps('+repr(event)+'))\nraise SystemExit(1)')
+            with self.assertRaises(kind) as caught:
+                asyncio.run(self.client.parse(model='test',instructions='policy',input='q',text_format=Plan))
+            self.assertNotIn('secret',str(caught.exception))
+
+    def test_preflight_requires_pinned_version_and_chatgpt_not_api_key(self):
+        for version,status,expected in [
+            (CODEX_VERSION,'Logged in using ChatGPT',True),
+            (CODEX_VERSION,'Logged in using an API key',False),
+            ('0.1.0','Logged in using ChatGPT',False),
+        ]:
+            self.fake('import sys\nprint('+repr('codex-cli '+version)+' if sys.argv[1]=="--version" else '+repr(status)+')')
+            health=self.client.check()
+            self.assertEqual(all(health.values()),expected)
 
     def test_cancellation_cleans_subprocess(self):
         pidfile=self.root/'pid'

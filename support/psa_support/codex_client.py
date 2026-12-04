@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import signal
+import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,31 @@ DISABLED_FEATURES = (
     'code_mode', 'unified_exec',
 )
 MAX_OUTPUT_BYTES = 1_000_000
+CODEX_VERSION = '0.164.0'
+
+
+class CodexAuthenticationError(RuntimeError):
+    pass
+
+
+class CodexUsageLimitError(RuntimeError):
+    pass
+
+
+class CodexExecutionError(RuntimeError):
+    pass
+
+
+def execution_error(message):
+    # Inspect provider error text only to choose a fixed exception type. Never
+    # retain the raw message: it can contain user input or authentication data.
+    text = str(message).lower()
+    if any(term in text for term in ('usage limit', 'rate limit', 'quota', '429', 'credits')):
+        return CodexUsageLimitError('Codex usage limit')
+    if any(term in text for term in ('unauthorized', 'authentication', 'not logged in',
+                                    'sign in', 'login', '401', 'token expired', 'refresh_token')):
+        return CodexAuthenticationError('Codex authentication required')
+    return CodexExecutionError('Codex execution failed')
 
 
 class CodexClient:
@@ -44,9 +70,28 @@ class CodexClient:
         return {'PATH':'/usr/bin:/bin', 'HOME':str(self.home), 'CODEX_HOME':str(self.home),
                 'LANG':'C.UTF-8', 'TERM':'dumb'}
 
+    def check(self):
+        health = {'codex_version_supported':False, 'chatgpt_login':False}
+        try:
+            version = subprocess.run([str(self.binary), '--version'], env=self.environment(),
+                                     capture_output=True, text=True, timeout=10)
+            health['codex_version_supported'] = (version.returncode == 0 and
+                version.stdout.strip() == 'codex-cli '+CODEX_VERSION)
+            if health['codex_version_supported']:
+                auth = subprocess.run([str(self.binary), 'login', 'status'], env=self.environment(),
+                                      capture_output=True, text=True, timeout=10)
+                health['chatgpt_login'] = (auth.returncode == 0 and
+                    'Logged in using ChatGPT' in auth.stdout+auth.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return health
+
     async def _exchange(self, process, prompt):
         process.stdin.write(prompt.encode())
-        await process.stdin.drain()
+        try:
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Read any structured initialization/auth failure from stdout.
         process.stdin.close()
         chunks, size = [], 0
         while chunk := await process.stdout.read(65536):
@@ -76,22 +121,22 @@ class CodexClient:
                 # a noisy child has filled asyncio's stdout transport buffer.
                 await process.communicate()
                 raise
-            if process.returncode:
-                raise RuntimeError('Codex sign-in, quota, or execution failure')
             answer, completed = None, False
             for line in output.splitlines():
                 event = json.loads(line)
                 if event.get('type') in ('error', 'turn.failed'):
-                    raise RuntimeError('Codex turn failed')
+                    raise execution_error(event.get('message') or event.get('error', {}).get('message', ''))
                 item = event.get('item', {})
                 if item.get('type') == 'error':
-                    raise RuntimeError('Codex initialization or execution failure')
+                    raise execution_error(item.get('message', ''))
                 if item and item.get('type') not in ('agent_message', 'reasoning'):
                     raise ValueError('Unexpected tool activity in inquiry-only Codex run')
                 if event.get('type') == 'item.completed' and item.get('type') == 'agent_message':
                     answer = item.get('text')
                 if event.get('type') == 'turn.completed':
                     completed = True
+            if process.returncode:
+                raise CodexExecutionError('Codex execution failed')
             if not completed or answer is None:
                 raise ValueError('Codex response did not complete')
             return SimpleNamespace(output_parsed=text_format.model_validate_json(answer))

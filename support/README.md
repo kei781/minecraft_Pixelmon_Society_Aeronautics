@@ -76,7 +76,7 @@ sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-au
   CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login status
 ```
 
-`Logged in using ChatGPT`를 확인한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
+`Logged in using ChatGPT`를 확인한다. `check`는 버전·로그인 검사에 실패하면 종료 코드 1을 반환한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
 비공개 백업한 뒤 `model`, `codex_bin`, `codex_home`만 변경한다. 채널 ID, 제한,
 문의·티켓·재시도 기록과 자료 스냅샷은 유지한다. 봇 서비스만 재시작하고 Minecraft는 재시작하지 않는다.
 
@@ -111,7 +111,7 @@ sudo -u psa-support /opt/psa-support/.venv/bin/psa-support --config /etc/psa-sup
 ```
 
 `resolved`는 실제 검증 및 필요한 운영 반영을 완료했을 때만 사용한다. 수정안만 준비된 경우 `investigating`으로 유지한다.
-결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이 없으면 시작하지 않으며, Codex 로그인 오류 시 답변 성공으로 처리하지 않는다.
+결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이 없으면 시작하지 않으며, 실행 전 CLI 고정 버전과 ChatGPT 로그인을 검사한다. 오류 시 답변 성공으로 처리하지 않는다.
 `summary`는 Discord UTF-16 기준 1,400자 이내다. 같은 티켓의 신고자별 원 보고에 답장하고,
 그 답장 대상만 알림을 허용한다. `tickets` 출력은 원문·접수 시각·보고자 ID도 포함하며 원문은
 신뢰할 수 없는 사용자 자료로 표시한다. 감사 인사나 보상 요청은 열린 티켓을 다시 열지 않는다.
