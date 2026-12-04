@@ -128,7 +128,10 @@ class CodexClient:
                     raise execution_error(event.get('message') or event.get('error', {}).get('message', ''))
                 item = event.get('item', {})
                 if item.get('type') == 'error':
-                    raise execution_error(item.get('message', ''))
+                    # ErrorItem is a non-fatal notice in the official JSONL
+                    # protocol. Fatal events/exit status and missing completion
+                    # still reject the entire answer below.
+                    continue
                 if item and item.get('type') not in ('agent_message', 'reasoning'):
                     raise ValueError('Unexpected tool activity in inquiry-only Codex run')
                 if event.get('type') == 'item.completed' and item.get('type') == 'agent_message':

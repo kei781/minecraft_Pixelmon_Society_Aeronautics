@@ -71,6 +71,14 @@ print(json.dumps({'type':'turn.completed'}))
         with self.assertRaisesRegex(ValueError,'tool activity'):
             asyncio.run(self.client.parse(model='test',instructions='policy',input='q',text_format=Plan))
 
+    def test_nonfatal_error_item_does_not_override_successful_turn(self):
+        events=[{'type':'item.completed','item':{'type':'error','message':'login metadata warning'}},
+                {'type':'item.completed','item':{'type':'agent_message','text':'{"queries":["stone"]}'}},
+                {'type':'turn.completed'}]
+        self.fake('import json\nfor event in '+repr(events)+': print(json.dumps(event))')
+        result=asyncio.run(self.client.parse(model='test',instructions='policy',input='q',text_format=Plan))
+        self.assertEqual(result.output_parsed.queries,['stone'])
+
     def test_failure_does_not_return_success(self):
         self.fake('raise SystemExit(1)')
         with self.assertRaises(RuntimeError):
@@ -129,6 +137,8 @@ print(json.dumps({'type':'turn.completed'}))
 
     def test_incomplete_or_invalid_schema_response_rejected(self):
         for events in (
+            [{'type':'item.completed','item':{'type':'error','message':'warning only'}},
+             {'type':'turn.completed'}],
             [{'type':'turn.completed'}],
             [{'type':'item.completed','item':{'type':'agent_message','text':'{"queries":[]}'}}],
             [{'type':'item.completed','item':{'type':'agent_message','text':'{"unexpected":true}'}},
