@@ -57,9 +57,10 @@ BOT_ARGS = ("--config", "/etc/psa-support.json", "run")
 # used by the current process even if the current symlink has since changed.
 LAUNCH = ('import sys; from pathlib import Path; release = sys.argv.pop(1); '
           'sys.path[:] = [release] + [p for p in sys.path if p != "/opt/psa-support"]; '
-          'import psa_support; str(Path(psa_support.__file__).parent) == release '
+          'import psa_support; Path(psa_support.__file__).parent == Path(release) / "psa_support" '
           'or sys.exit("Unexpected support package path"); from psa_support.cli import main; main()')
 VALIDATE = """
+import os
 from pathlib import Path
 import sys
 
@@ -71,10 +72,7 @@ sys.path.insert(0, str(release))
 import psa_support
 from psa_support.bot import SupportBot
 from psa_support.cli import main
-if Path(psa_support.__file__).parent != package:
-    raise SystemExit(1)
-sys.argv = ["psa-support", "--help"]
-main()
+os.execv(sys.executable, (sys.executable, "-I", "-B", "-c", sys.argv[2], str(release), "--help"))
 """
 CLEAN_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C"}
 MAX_MODULES = 64
@@ -488,8 +486,8 @@ class Runtime:
         ):
             argv.append("--property=" + setting)
         argv.extend(["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=/nonexistent", "LANG=C",
-                     PYTHON, "-I", "-B", "-c", VALIDATE, str(release)])
-        require(command(argv, timeout=40, output=False).returncode == 0, "candidate validation failed")
+                     PYTHON, "-I", "-B", "-c", VALIDATE, str(release), LAUNCH])
+        require(command(argv, timeout=40, output=False).returncode == 0, "isolated launcher validation failed")
 
     def properties(self, *names):
         result = command([SYSTEMCTL, "show", UNIT, *("--property=" + n for n in names)])
@@ -649,6 +647,11 @@ class Deployment:
                 recorded(state, "failed", head=head, failed=head,
                          failure_reason=str(error), detail=f"{head}: {error}")
                 return 1
+            if digest != old:
+                try:
+                    self.runtime.validate(self.storage.releases / old)
+                except DeployError as error:
+                    raise DeployError(f"rollback release could not be validated: {error}") from None
             if self.github.head() != head:
                 recorded(state, "pending", head=head, detail=f"{head}: main changed during staging")
                 return 0

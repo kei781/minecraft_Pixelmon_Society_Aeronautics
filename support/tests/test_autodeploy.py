@@ -407,12 +407,23 @@ class LocalDeploymentTests(unittest.TestCase):
             self.assertIsNone(persisted["applied"])
             self.assertEqual(self.storage.pointer(), target)
             self.assertEqual((digest, previous), (target, ORIGINAL_INSTANCE))
+            self.assertEqual([call.args[0] for call in self.runtime.validate.call_args_list],
+                             [self.storage.releases / target, self.storage.releases / self.old])
 
         self.runtime.restart.side_effect = restart
         self.assertEqual(self.deploy.run(self.state, False), 0)
         state = self.storage.load()
         self.assertEqual((state["applied"], state["release"], state["pending"]), (NEW_SHA, target, None))
         self.assertEqual(state["status"], "deployed")
+
+    def test_rollback_release_validation_failure_blocks_switch(self):
+        self.runtime.validate.side_effect = [None, ad.DeployError("broken launcher")]
+        self.assertEqual(self.deploy.run(self.state, False), 1)
+        self.assertEqual(self.storage.pointer(), self.old)
+        state = self.storage.load()
+        self.assertIsNone(state["pending"])
+        self.assertIn("rollback release could not be validated", state["detail"])
+        self.runtime.restart.assert_not_called()
 
     def test_failed_activation_rolls_back_and_same_sha_is_suppressed(self):
         self.runtime.ready.side_effect = [ORIGINAL_INSTANCE, None]
@@ -471,6 +482,35 @@ class LocalDeploymentTests(unittest.TestCase):
 
 
 class LocalRuntimeTests(unittest.TestCase):
+    def test_inner_launcher_and_validation_run_each_release_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("synthetic-candidate", "synthetic-baseline"):
+                release = Path(tmp) / name
+                package = release / "psa_support"
+                package.mkdir(parents=True)
+                (package / "__init__.py").write_text("")
+                (package / "bot.py").write_text("class SupportBot: pass\n")
+                (package / "cli.py").write_text(
+                    "import argparse\n"
+                    "def main():\n"
+                    f"    argparse.ArgumentParser(description={name!r}).parse_args()\n")
+                for launch_args in ((ad.LAUNCH, str(release), "--help"),
+                                    (ad.VALIDATE, str(release), ad.LAUNCH)):
+                    with self.subTest(release=name, validation=launch_args[0] == ad.VALIDATE):
+                        result = subprocess.run([sys.executable, "-I", "-B", "-c", *launch_args],
+                                                env=ad.CLEAN_ENV, capture_output=True, text=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(name, result.stdout)
+
+    def test_inner_launcher_rejects_package_outside_expected_package_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp)
+            (release / "psa_support.py").write_text("")
+            result = subprocess.run([sys.executable, "-I", "-B", "-c", ad.LAUNCH, str(release), "--help"],
+                                    env=ad.CLEAN_ENV, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Unexpected support package path", result.stderr)
+
     def test_drop_in_reexecs_with_canonical_release_and_same_arguments(self):
         entry = next(line for line in (DEPLOY / "psa-support.service.d/10-autodeploy.conf")
                      .read_text().splitlines() if line.startswith("ExecStart=/"))
@@ -537,7 +577,7 @@ class LocalRuntimeTests(unittest.TestCase):
         ):
             self.assertIn("--property=" + property, argv)
         self.assertIn("-i", argv)
-        self.assertEqual(argv[-6:], [ad.PYTHON, "-I", "-B", "-c", ad.VALIDATE, str(release)])
+        self.assertEqual(argv[-7:], [ad.PYTHON, "-I", "-B", "-c", ad.VALIDATE, str(release), ad.LAUNCH])
         self.assertFalse(command.call_args.kwargs["output"])
 
     def test_bot_must_stay_active_after_readiness(self):
