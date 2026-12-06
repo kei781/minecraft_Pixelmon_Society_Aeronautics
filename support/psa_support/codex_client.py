@@ -42,7 +42,7 @@ class CodexClient:
         return {'PATH':'/usr/bin:/bin', 'HOME':str(self.home), 'CODEX_HOME':str(self.home),
                 'LANG':'C.UTF-8', 'TERM':'dumb'}
 
-    async def parse(self, *, model, instructions, input, text_format, **unused):
+    async def parse(self, *, model, instructions, input, text_format, timeout=150, **unused):
         with tempfile.TemporaryDirectory(prefix='inquiry-',dir=self.workdir) as temp:
             schema = Path(temp)/'answer.schema.json'
             schema.write_text(json.dumps(text_format.model_json_schema(),ensure_ascii=False))
@@ -51,7 +51,7 @@ class CodexClient:
                 stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,env=self.environment(),start_new_session=True)
             try:
-                output, _ = await asyncio.wait_for(process.communicate(input.encode()),timeout=150)
+                output, _ = await asyncio.wait_for(process.communicate(input.encode()),timeout=timeout)
             except BaseException:
                 try: os.killpg(process.pid,signal.SIGKILL)
                 except ProcessLookupError: pass
