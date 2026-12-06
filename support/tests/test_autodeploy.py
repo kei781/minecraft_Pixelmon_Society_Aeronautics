@@ -177,7 +177,8 @@ class LocalDeploymentTests(unittest.TestCase):
     def setUp(self):
         with contextlib.ExitStack() as stack:
             stack.callback(os.umask, os.umask(0o022))
-            self.install = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            self.install = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve() / "install"
+            self.install.mkdir()
             self.storage = ad.Storage(self.install / "autodeploy")
             # Unit tests run as the developer locally. Preserve type and mode checks.
             def trust_temp_owner(path, info, kind):
