@@ -9,7 +9,7 @@ from .ai import Advisor
 from .config import Config
 from .knowledge import Knowledge
 from .store import Store
-from .mistral_client import MistralClient
+from .codex_client import CodexClient
 
 log = logging.getLogger("psa_support")
 
@@ -25,7 +25,8 @@ class SupportBot(discord.Client):
         self.knowledge = Knowledge(config.knowledge)
         self.store = Store(config.database)
         self.store.bind(config)
-        self.advisor = advisor or Advisor(config.model, self.knowledge, MistralClient())
+        self.advisor = advisor or Advisor(config.model, self.knowledge, CodexClient(
+            config.codex_bin, config.codex_home, config.database.parent/'codex-work'))
         self.delivery_lock = asyncio.Lock()
 
     async def setup_hook(self):

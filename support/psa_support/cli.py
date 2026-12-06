@@ -40,11 +40,17 @@ def main():
     from .store import Store
     cfg = Config.load(args.config)
     if args.command == 'check':
+        from .codex_client import CodexClient
         knowledge = Knowledge(cfg.knowledge)
-        print(json.dumps({'config_valid':True,'documents':len(knowledge.documents),
+        health = CodexClient(cfg.codex_bin,cfg.codex_home,cfg.database.parent/'codex-work').check()
+        print(json.dumps({'config_valid':True,'runtime_ready':all(health.values()),**health,
+                          'documents':len(knowledge.documents),
                           'snapshot_id':knowledge.manifest['snapshot_id'],
-                          'credentials_present': {key:bool(os.environ.get(key)) for key in
-                                                  ('DISCORD_BOT_TOKEN','MISTRAL_API_KEY')}}))
+                          'provider':'chatgpt_codex',
+                          'codex_binary_present':cfg.codex_bin.is_file(),
+                          'discord_token_present':bool(os.environ.get('DISCORD_BOT_TOKEN'))}))
+        if not all(health.values()):
+            raise SystemExit(1)
         return
     if args.command == 'search':
         print(json.dumps(Knowledge(cfg.knowledge).search([args.query]),ensure_ascii=False,indent=2))
@@ -63,6 +69,10 @@ def main():
         if not os.environ.get(key):
             parser.error(f'{key} is not configured')
     from .bot import SupportBot
+    from .codex_client import CodexClient
+    health = CodexClient(cfg.codex_bin,cfg.codex_home,cfg.database.parent/'codex-work').check()
+    if not all(health.values()):
+        parser.error('Codex CLI 0.164.0 and a bot-specific ChatGPT login are required')
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(name)s %(levelname)s %(message)s')
     # Provider request/response logs are not enabled.
     logging.getLogger('httpx').setLevel(logging.WARNING)
