@@ -1,0 +1,11 @@
+[Unit]
+Description=Check main for CI-verified PSA Discord support source
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Unit=psa-support-autodeploy.service
+
+[Install]
+WantedBy=timers.target

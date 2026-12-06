@@ -1,0 +1,22 @@
+[Unit]
+Description=Deploy CI-verified PSA Discord support source
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py run
+TimeoutStartSec=12min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/psa-support/autodeploy
+InaccessiblePaths=-/etc/psa-support.json -/etc/psa-support.env -/var/lib/psa-support
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes

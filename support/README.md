@@ -88,6 +88,17 @@ Message Content Intent를 켠다. 서버/채널 ID를 입력한 뒤 운영 서�
 환경 파일로 준비 상태를 확인한다. `check`는 버전, 로그인 또는 작업 디렉터리 검사에 실패하면
 종료 코드 1을 반환한다. 작업 디렉터리는 문의 처리 시 생성한다.
 
+자동 배포를 적용한 N100에서는 실행 중인 봇과 같은 릴리스를 검사한다.
+봇이 중지됐거나 재시작 대기 중이면 다음 시작에 사용할 검증된 릴리스를 검사한다.
+
+```sh
+sudo systemd-run --wait --pipe --collect --uid=psa-support --gid=psa-support \
+  --property=WorkingDirectory=/opt/psa-support --property=EnvironmentFile=/etc/psa-support.env \
+  /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator check
+```
+
+자동 배포를 적용하기 전 설치에서는 기존 런처로 확인한다.
+
 ```sh
 sudo systemd-run --wait --pipe --collect --uid=psa-support --gid=psa-support \
   --property=WorkingDirectory=/opt/psa-support --property=EnvironmentFile=/etc/psa-support.env \
@@ -111,6 +122,20 @@ Mac의 Codex가 작업을 실행할 수 있는 상태여야 한다. N100 봇은 
 클라이언트 배포나 버전 변경/마이그레이션이 필요한 수정은 패치와 배포 계획을 준비해 운영자에게 보고한다.
 
 운영자만 다음 CLI를 실행한다. Discord에는 상태 변경 명령을 노출하지 않는다.
+
+자동 배포를 적용한 N100에서는 실행 중인 봇과 같은 릴리스로 조회하고 갱신한다.
+봇이 중지됐거나 재시작 대기 중이면 다음 시작에 사용할 검증된 릴리스를 쓴다.
+배포 중이면 끝난 뒤 다시 실행한다. 실행 중인 봇의 릴리스가 현재 포인터와 다르면 일치한 뒤 다시 실행한다.
+[자동 배포 운영 절차](deploy/AUTODEPLOY.md)
+
+```sh
+sudo -u psa-support /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator tickets
+# result.json = {"summary":"플레이어에게 공개할 결과", "evidence":"비공개 검증 증거/경로"}
+sudo -u psa-support /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator update 1 \
+  --status needs_information --result-file /var/lib/psa-support/result.json
+```
+
+자동 배포를 적용하기 전 설치에서는 기존 런처로 조회하고 갱신한다.
 
 ```sh
 sudo -u psa-support /opt/psa-support/.venv/bin/psa-support --config /etc/psa-support.json tickets
