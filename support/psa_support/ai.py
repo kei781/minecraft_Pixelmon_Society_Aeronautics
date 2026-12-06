@@ -35,7 +35,7 @@ class Advisor:
     def __init__(self, model: str, knowledge: Knowledge, client=None):
         self.model, self.knowledge = model, knowledge
         if client is None:
-            raise ValueError("A ChatGPT-authenticated Codex client is required")
+            raise ValueError("A support inference client is required")
         self.client = client
 
     async def answer(self, question: str, history: list[dict]):
@@ -66,12 +66,12 @@ class Advisor:
                               "sources": sources}, ensure_ascii=False)
         try:
             response = await self.client.responses.parse(
-                model=self.model, store=False, max_output_tokens=3500,
+                model=self.model, store=False, max_output_tokens=12000,
                 instructions=POLICY, input=payload, text_format=Decision, timeout=150)
         except TimeoutError:
-            # One bounded retry is useful for transient Codex stalls. Keep the same evidence and model.
+            # Retry a transient API timeout once with the same evidence and model.
             response = await self.client.responses.parse(
-                model=self.model, store=False, max_output_tokens=3500,
+                model=self.model, store=False, max_output_tokens=12000,
                 instructions=POLICY, input=payload, text_format=Decision, timeout=95)
         result = response.output_parsed
         if result is None:
