@@ -312,9 +312,18 @@ def read_package(package, installed=False):
     directory_ctime = package.stat().st_ctime_ns
     changed = directory_ctime
     names = set(os.listdir(package))
-    if installed and "__pycache__" in names:
-        directory(package / "__pycache__")
-        names.remove("__pycache__")
+    if installed:
+        if "__pycache__" in names:
+            directory(package / "__pycache__")
+            names.remove("__pycache__")
+        # Legacy Mac archives may have metadata alongside the actual modules.
+        for name in tuple(names):
+            if name.startswith("._"):
+                module = name[2:]
+                require(matches(MODULE, module) and module in names, "unmatched AppleDouble sidecar")
+                sidecar = package / name
+                trusted(sidecar, sidecar.lstat(), stat.S_ISREG)
+                names.remove(name)
     check_modules(names)
     files = {}
     remaining = MAX_SOURCE
