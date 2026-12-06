@@ -102,6 +102,39 @@ print(json.dumps({'type':'turn.completed'}))
             self.fake('import sys\nprint('+repr('codex-cli '+version)+' if sys.argv[1]=="--version" else '+repr(status)+')')
             health=self.client.check()
             self.assertEqual(all(health.values()),expected)
+            self.assertFalse(self.client.workdir.exists())
+
+    def test_preflight_checks_missing_path_and_rejects_non_directory(self):
+        parent = self.root / 'state'
+        client = CodexClient(self.binary, self.home, parent / 'work')
+        self.assertTrue(client.check()['codex_workdir_ready'])
+        self.assertFalse(parent.exists())
+
+        parent.mkdir()
+        client.workdir.touch()
+        self.assertFalse(client.check()['codex_workdir_ready'])
+        client.workdir.unlink()
+        client.workdir.symlink_to(parent / 'missing-target')
+        self.assertFalse(client.check()['codex_workdir_ready'])
+
+    @unittest.skipIf(os.getuid() == 0, 'root bypasses directory mode restrictions')
+    def test_preflight_rejects_unusable_workdir_or_parent(self):
+        workdir = self.client.workdir
+        workdir.mkdir()
+        for mode in (0o500, 0o600, 0o000):
+            with self.subTest(mode=oct(mode)):
+                workdir.chmod(mode)
+                self.assertFalse(self.client.check()['codex_workdir_ready'])
+        workdir.chmod(0o700)
+        self.assertTrue(self.client.check()['codex_workdir_ready'])
+
+        workdir.rmdir()
+        self.root.chmod(0o500)
+        try:
+            self.assertFalse(self.client.check()['codex_workdir_ready'])
+            self.assertFalse(workdir.exists())
+        finally:
+            self.root.chmod(0o700)
 
     def test_cancellation_cleans_subprocess(self):
         pidfile=self.root/'pid'

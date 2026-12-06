@@ -57,26 +57,25 @@ uv run psa-support --config config.json run
 
 ## N100 설치
 
-`deploy/install.sh`는 봇 코드, 고정 의존성과 서비스 정의를 설치한다. 실행하거나 자동 시작을 활성화하지 않는다.
+`deploy/install.sh`는 봇 코드, 고정 의존성, 서비스 정의를 설치하고 `/opt/psa-support/bin`과
+봇 전용 인증 디렉터리 `/var/lib/psa-support/codex-auth`를 준비한다. 공식 Linux x64 릴리스의
+Codex CLI 0.164.0과 같은 릴리스의 `codex-code-mode-host`를 SHA-256으로 검증해 설치한다.
+일부 모델은 코드 모드 기반 전송에 호스트가 필요하다. 설치 후 서비스 시작과 활성화는 운영자가 진행한다.
 루트로 기존 설치를 교체하기 전에 실행 중인 서비스는 중지해야 한다. 게임 서버는 건드리지 않는다.
 설정 `/etc/psa-support.json`의 database는 `/var/lib/psa-support/support.db`, knowledge는
 `/opt/psa-support/knowledge.json`으로 설정한다. JSON 파일은 root:psa-support 0640이다.
 관리자가 생성한 스냅샷을 `/opt/psa-support/knowledge.json`에 root:psa-support 0640으로 설치한다.
 환경 파일에 `DISCORD_BOT_TOKEN=...`만 넣고 root:root 0600으로 저장한다.
-공식 npm `@openai/codex@0.164.0`의 Linux x64 배포는 `@openai/codex@0.164.0-linux-x64`다.
-레지스트리의 `dist.integrity` SHA512를 검증한 네이티브 실행 파일을
-`/opt/psa-support/bin/codex`에 root:psa-support 0755로 설치한다.
-봇 전용 인증 디렉터리를 만들고 기기 코드로 직접 로그인한다. 인증 캐시를 채팅·Git·리뷰 자료에 넣지 않는다.
+설치 후 `psa-support` 계정으로 기기 코드 로그인을 완료한다. 인증 캐시를 채팅·Git·리뷰 자료에 넣지 않는다.
 
 ```sh
-sudo install -d -o psa-support -g psa-support -m 0700 /var/lib/psa-support/codex-auth
 sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
   CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login --device-auth
 sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
   CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login status
 ```
 
-`Logged in using ChatGPT`를 확인한다. `check`는 버전·로그인 검사에 실패하면 종료 코드 1을 반환한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
+`Logged in using ChatGPT`를 확인한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
 비공개 백업한 뒤 `model`, `codex_bin`, `codex_home`만 변경한다. 채널 ID, 제한,
 문의·티켓·재시도 기록과 자료 스냅샷은 유지한다. 봇 서비스만 재시작하고 Minecraft는 재시작하지 않는다.
 
@@ -85,7 +84,17 @@ Discord 새 전용 봇을 생성하고 초대할 때 Administrator 권한은 주
 다른 모든 카테고리/채널에 봇 멤버의 View Channel 거부를 설정하고, 지정 채널만 별도로
 View Channel, Send Messages, Read Message History를 허용한다. 새 카테고리/채널 생성 시에도
 차단을 확인한다. 코드의 정확한 ID 허용 목록은 Discord 권한 변경과 관계없이 유지된다.
-Message Content Intent를 켠다. 서버/채널 ID를 입력하고 `check` 및 실제 채널 확인을 마친 뒤:
+Message Content Intent를 켠다. 서버/채널 ID를 입력한 뒤 운영 서비스와 같은 `psa-support` 계정과
+환경 파일로 준비 상태를 확인한다. `check`는 버전, 로그인 또는 작업 디렉터리 검사에 실패하면
+종료 코드 1을 반환한다. 작업 디렉터리는 문의 처리 시 생성한다.
+
+```sh
+sudo systemd-run --wait --pipe --collect --uid=psa-support --gid=psa-support \
+  --property=WorkingDirectory=/opt/psa-support --property=EnvironmentFile=/etc/psa-support.env \
+  /opt/psa-support/.venv/bin/psa-support --config /etc/psa-support.json check
+```
+
+준비 상태와 실제 채널 확인을 마친 뒤 서비스를 활성화하고 시작한다.
 
 ```sh
 sudo systemctl enable --now psa-support

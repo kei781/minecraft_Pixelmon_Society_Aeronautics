@@ -71,6 +71,8 @@ def main():
     from .bot import SupportBot
     from .codex_client import CodexClient
     health = CodexClient(cfg.codex_bin,cfg.codex_home,cfg.database.parent/'codex-work').check()
+    if not health['codex_workdir_ready']:
+        parser.error('The service user must be able to use or create the Codex work directory')
     if not all(health.values()):
         parser.error('Codex CLI 0.164.0 and a bot-specific ChatGPT login are required')
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(name)s %(levelname)s %(message)s')

@@ -47,7 +47,6 @@ class CodexClient:
     def __init__(self, binary: Path, home: Path, workdir: Path):
         self.binary, self.home, self.workdir = binary, home, workdir
         self.responses = self
-        self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def command(self, model, instructions, schema):
         args = [str(self.binary), 'exec', '--ignore-user-config', '--ignore-rules',
@@ -70,8 +69,22 @@ class CodexClient:
         return {'PATH':'/usr/bin:/bin', 'HOME':str(self.home), 'CODEX_HOME':str(self.home),
                 'LANG':'C.UTF-8', 'TERM':'dumb'}
 
+    def _workdir_ready(self):
+        # The nearest existing directory must allow the caller to create entries.
+        try:
+            for path in (self.workdir, *self.workdir.parents):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                return path.is_dir() and os.access(path, os.W_OK | os.X_OK)
+        except OSError:
+            return False
+        return False
+
     def check(self):
-        health = {'codex_version_supported':False, 'chatgpt_login':False}
+        health = {'codex_version_supported':False, 'chatgpt_login':False,
+                  'codex_workdir_ready':self._workdir_ready()}
         try:
             version = subprocess.run([str(self.binary), '--version'], env=self.environment(),
                                      capture_output=True, text=True, timeout=10)
@@ -103,6 +116,7 @@ class CodexClient:
         return b''.join(chunks)
 
     async def parse(self, *, model, instructions, input, text_format, timeout=150, **unused):
+        self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.TemporaryDirectory(prefix='inquiry-', dir=self.workdir) as temp:
             schema = Path(temp)/'answer.schema.json'
             schema.write_text(json.dumps(text_format.model_json_schema(), ensure_ascii=False))
