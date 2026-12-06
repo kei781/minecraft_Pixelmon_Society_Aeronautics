@@ -25,6 +25,23 @@ exact main revision's successful push workflow, validates the source in the
 existing venv, and confirms readiness for the running bot. A different eligible
 release restarts only `psa-support.service`.
 
+After enabling autodeploy, use the managed operator commands. They run as
+`psa-support` with `/etc/psa-support.json` and hold a shared deployment lock
+until the command finishes. They verify that the root-owned release pointer
+matches the running bot's immutable source, including a still-running
+pre-autodeploy bot whose installed bytes match the bootstrap release. If the
+controller is busy or the invocation does not match, wait for a healthy bot
+and retry. The original venv launcher is for installations without autodeploy.
+
+```sh
+sudo systemd-run --wait --pipe --collect --uid=psa-support --gid=psa-support \
+  --property=WorkingDirectory=/opt/psa-support --property=EnvironmentFile=/etc/psa-support.env \
+  /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator check
+sudo -u psa-support /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator tickets
+sudo -u psa-support /usr/bin/python3 -I -B /usr/local/libexec/psa-support-autodeploy.py operator update 1 \
+  --status needs_information --result-file /var/lib/psa-support/result.json
+```
+
 Inspect the controller's journal and state.
 
 ```sh
@@ -53,6 +70,16 @@ Changes to `.github/workflows/python-tests.yml` also require operator review
 and an updated controller pin. The controller checks the workflow's source
 blob in the exact candidate commit even when GitHub reports a successful run.
 Pause the timer and let any active check finish before changing the
-installation. Readiness comes from the bot's current systemd invocation,
-including its Discord channel and permission check. The release directories
-hold source snapshots by digest.
+installation. The controller, deploy service, timer, and bot drop-in must
+match the regular root-owned installed files byte for byte before that
+candidate can be deployed or adopted. For a control upgrade, stop
+`psa-support-autodeploy.timer` and wait for the deploy service and any operator
+commands to finish. Install the four independently reviewed artifacts from
+the exact candidate commit at the paths above, then run
+`sudo systemctl daemon-reload`. If the bot drop-in's launch command changed,
+restart only `psa-support.service` and confirm its Discord readiness. Run the
+explicit retry command above and start the timer again after the check.
+
+Readiness comes from the bot's current systemd invocation, including its
+Discord channel and permission check. Release directories hold source
+snapshots by digest.

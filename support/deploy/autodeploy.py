@@ -4,11 +4,13 @@
 import argparse
 import contextlib
 import fcntl
+import grp
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import subprocess
@@ -23,7 +25,15 @@ INSTALL = Path("/opt/psa-support")
 STATE = INSTALL / "autodeploy"
 PYTHON = str(INSTALL / ".venv/bin/python")
 UNIT = "psa-support.service"
-DROP_IN = "/etc/systemd/system/psa-support.service.d/10-autodeploy.conf"
+CONTROL_DIR = Path("/etc/systemd/system")
+DROP_IN_SOURCE = "psa-support.service.d/10-autodeploy.conf"
+DROP_IN = str(CONTROL_DIR / DROP_IN_SOURCE)
+INSTALLED_CONTROLS = {
+    "autodeploy.py": Path("/usr/local/libexec/psa-support-autodeploy.py"),
+    "psa-support-autodeploy.service": CONTROL_DIR / "psa-support-autodeploy.service",
+    "psa-support-autodeploy.timer": CONTROL_DIR / "psa-support-autodeploy.timer",
+    DROP_IN_SOURCE: Path(DROP_IN),
+}
 SYSTEMCTL = "/usr/bin/systemctl"
 REPO = "/repos/kei781/minecraft_Pixelmon_Society_Aeronautics"
 API = "https://api.github.com" + REPO
@@ -205,7 +215,7 @@ class GitHub:
                 and matches(SHA, entry.get("sha")), "unsupported Git entry type or missing file")
         return entry
 
-    def package(self, head, installed, cached):
+    def package(self, head, installed, controls, cached):
         commit = self.api(f"/git/commits/{head}")
         require(commit.get("sha") == head, "Git commit did not match main HEAD")
         root = self.tree(commit["tree"]["sha"])
@@ -224,6 +234,15 @@ class GitHub:
             entries, name = (deploy, path.split("/")[1]) if "/" in path else (support, path)
             if not self.same_blob(entries, name, expected):
                 raise OperatorAction(f"{path} changed and requires operator action")
+        try:
+            drop_in_tree = self.entry(deploy, UNIT + ".d", "tree")["sha"]
+        except DeployError:
+            raise OperatorAction(f"{DROP_IN_SOURCE} changed and requires operator action") from None
+        drop_ins = self.tree(drop_in_tree)
+        for path, data in controls.items():
+            entries = drop_ins if path == DROP_IN_SOURCE else deploy
+            if not self.same_blob(entries, path.rsplit("/", 1)[-1], blob_id(data)):
+                raise OperatorAction(f"{path} differs from the installed control and requires operator action")
 
         modules = self.tree(self.entry(support, "psa_support", "tree")["sha"])
         check_modules(modules)
@@ -253,7 +272,8 @@ class GitHub:
 
 
 def trusted(path, info, kind):
-    require(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+    require(kind(info.st_mode) and info.st_uid == 0
+            and (kind is stat.S_ISLNK or not info.st_mode & 0o022),
             f"unsafe local {path.name}")
 
 
@@ -272,6 +292,17 @@ def regular(path, limit):
         require(info.st_ctime_ns == updated.st_ctime_ns and len(data) == info.st_size,
                 "local file changed while reading")
         return data, updated.st_ctime_ns
+
+
+def installed_control_files():
+    controls = {}
+    for name, path in INSTALLED_CONTROLS.items():
+        try:
+            directory(path.parent)
+            controls[name] = regular(path, MAX_MODULE)[0]
+        except (DeployError, OSError):
+            raise OperatorAction(f"{name} installed control is missing or unsafe") from None
+    return controls
 
 
 def read_package(package, installed=False):
@@ -318,21 +349,31 @@ class Storage:
         self.current = root / "current"
 
     @contextlib.contextmanager
-    def lock(self, bootstrap):
+    def lock(self, bootstrap=False, *, shared=False):
         for path in (self.root, self.releases):
             if bootstrap:
                 path.mkdir(exist_ok=True, mode=0o755)
             directory(path)
             if bootstrap:
                 sync_dir(path.parent)
-        fd = os.open(self.root / "lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
+        path = self.root / "lock"
+        flags = os.O_RDONLY if shared else os.O_CREAT | os.O_RDWR
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
-            trusted(self.root / "lock", os.fstat(fd), stat.S_ISREG)
+            info = os.fstat(fd)
+            trusted(path, info, stat.S_ISREG)
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, mode | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise LockBusy("deployment lock held") from None
-            yield
+                raise LockBusy("support operation or deployment holds the lock") from None
+            if not shared:
+                gid = grp.getgrnam("psa-support").gr_gid
+                if info.st_gid != gid:
+                    os.fchown(fd, -1, gid)
+                if stat.S_IMODE(info.st_mode) != 0o640:
+                    os.fchmod(fd, 0o640)
+            yield fd
         finally:
             os.close(fd)
 
@@ -363,6 +404,7 @@ class Storage:
 
     def pointer(self):
         try:
+            trusted(self.current, self.current.lstat(), stat.S_ISLNK)
             target = os.readlink(self.current)
         except FileNotFoundError:
             return None
@@ -467,20 +509,23 @@ class Runtime:
         files, ctime = read_package(INSTALL / "psa_support", installed=True)
         return ctime <= int(stamp[1]) * 1000 and source_digest(files) == digest
 
-    def ready(self, digest, legacy=False, previous=None):
-        instance = self.instance()
-        if not instance or (previous and instance[0] == previous[0]):
-            return None
-        invocation, pid = instance
+    def matches_release(self, instance, digest, legacy=False):
+        _, pid = instance
         try:
             with (Path("/proc") / pid / "cmdline").open("rb") as proc:
                 argv = tuple(os.fsdecode(arg) for arg in proc.read(4097).rstrip(b"\0").split(b"\0"))
         except (FileNotFoundError, ProcessLookupError):
-            return None
+            return False
         managed = (PYTHON, "-I", "-B", "-c", LAUNCH, str(STATE / "releases" / digest), *BOT_ARGS)
         original = (PYTHON, str(INSTALL / ".venv/bin/psa-support"), *BOT_ARGS)
-        if argv != managed and not (legacy and argv == original and self.legacy_matches(digest)):
+        return argv == managed or (legacy and argv == original and self.legacy_matches(digest))
+
+    def ready(self, digest, legacy=False, previous=None):
+        instance = self.instance()
+        if (not instance or (previous and instance[0] == previous[0])
+                or not self.matches_release(instance, digest, legacy=legacy)):
             return None
+        invocation, pid = instance
         result = command(["/usr/bin/journalctl", "--quiet", "--no-pager", "--output=cat", "--lines=1",
                           "--grep=" + "^" + READY + "$", "_SYSTEMD_UNIT=" + UNIT,
                           "_SYSTEMD_INVOCATION_ID=" + invocation, "_PID=" + pid])
@@ -581,7 +626,7 @@ class Deployment:
             installed = {name: regular(INSTALL / name, MAX_MODULE)[0]
                          for name in ("requirements.lock", "pyproject.toml")}
             try:
-                files = self.github.package(head, installed, current)
+                files = self.github.package(head, installed, installed_control_files(), current)
             except OperatorAction as error:
                 recorded(state, "operator_required", head=head, failed=head,
                          failure_reason=str(error), detail=f"{head}: {error}")
@@ -629,18 +674,43 @@ class Deployment:
         return 0
 
 
+def operator_cli(storage, runtime, action, args):
+    uid = os.geteuid()
+    require(uid != 0 and uid == pwd.getpwnam("psa-support").pw_uid,
+            "operator commands must run as psa-support")
+    directory(INSTALL.parent)
+    directory(INSTALL)
+    with storage.lock(shared=True) as fd:
+        digest = storage.pointer()
+        storage.files(digest)
+        instance = runtime.instance()
+        require(instance and runtime.matches_release(instance, digest, legacy=True)
+                and runtime.instance() == instance, "running support invocation does not match the release pointer")
+        environment = CLEAN_ENV.copy()
+        if action == "check" and "DISCORD_BOT_TOKEN" in os.environ:
+            environment["DISCORD_BOT_TOKEN"] = os.environ["DISCORD_BOT_TOKEN"]
+        os.set_inheritable(fd, True)
+        os.execve(PYTHON, (PYTHON, "-I", "-B", "-c", LAUNCH, str(storage.releases / digest),
+                           *BOT_ARGS[:-1], action, *args), environment)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("bootstrap")
     sub.add_parser("run").add_argument("--retry-failed", action="store_true")
+    operator = sub.add_parser("operator")
+    operator.add_argument("command", choices=("check", "tickets", "update"))
+    operator.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     os.umask(0o022)
     try:
+        storage = Storage(STATE)
+        if args.action == "operator":
+            return operator_cli(storage, Runtime(), args.command, args.args)
         require(os.geteuid() == 0, "deployment controller requires root")
         directory(INSTALL.parent)
         directory(INSTALL)
-        storage = Storage(STATE)
         deployment = Deployment(storage, GitHub(), Runtime())
         with storage.lock(args.action == "bootstrap"):
             state = storage.load()
@@ -648,9 +718,9 @@ def main():
                 deployment.bootstrap(state)
                 return 0
             return deployment.run(state, args.retry_failed)
-    except LockBusy:
-        print("busy: deployment lock held", flush=True)
-        return 0
+    except LockBusy as error:
+        print(f"busy: {error}", flush=True)
+        return 1 if args.action == "operator" else 0
     except DeployError as error:
         print(f"blocked: {error}", flush=True)
     except (OSError, ValueError, KeyError, TypeError):

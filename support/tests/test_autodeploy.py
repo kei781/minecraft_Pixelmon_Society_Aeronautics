@@ -5,9 +5,11 @@ import io
 import os
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +26,7 @@ NEW_SHA = "b" * 40
 NEXT_SHA = "c" * 40
 OLD_FILES = {"__init__.py": b"", "bot.py": b"old", "cli.py": b""}
 NEW_FILES = {**OLD_FILES, "bot.py": b"new"}
+CONTROL_FILES = {name: name.encode("ascii") for name in ad.INSTALLED_CONTROLS}
 READY_LINE = "2026-12-06 10:22:21,333 psa_support INFO Connected; exact channel allowlist active"
 ORIGINAL_INSTANCE = ("3" * 32, "122")
 NEW_INSTANCE = ("4" * 32, "123")
@@ -83,10 +86,15 @@ class GitHubTests(unittest.TestCase):
                      "2" * 40: {}, "3" * 40: {name: blob(data) for name, data in NEW_FILES.items()},
                      "4" * 40: {"workflows": tree("5" * 40)},
                      "5" * 40: {"python-tests.yml": {
-                         **blob(b""), "sha": "bb7b67a2045a52e993384f8fc7edaeef3537a678"}}}
+                         **blob(b""), "sha": "bb7b67a2045a52e993384f8fc7edaeef3537a678"}},
+                     "6" * 40: {}}
         for name, sha in ad.OPERATOR_FILES.items():
             entries = tree_data["1" * 40] if "/" not in name else tree_data["2" * 40]
             entries[name.split("/")[-1]] = {**blob(b""), "sha": sha}
+        tree_data["2" * 40]["psa-support.service.d"] = tree("6" * 40)
+        for name, data in CONTROL_FILES.items():
+            entries = tree_data["6" * 40] if name == ad.DROP_IN_SOURCE else tree_data["2" * 40]
+            entries[name.rsplit("/", 1)[-1]] = blob(data)
         self.github.api.return_value = {"sha": NEW_SHA, "tree": {"sha": "root"}}
         self.github.tree = Mock(side_effect=tree_data.__getitem__)
         self.github.fetch.return_value = NEW_FILES["bot.py"]
@@ -94,11 +102,11 @@ class GitHubTests(unittest.TestCase):
 
     def test_only_changed_modules_fetched_and_bytes_match_sha(self):
         installed, _ = self.package_fixture()
-        self.assertEqual(self.github.package(NEW_SHA, installed, OLD_FILES), NEW_FILES)
+        self.assertEqual(self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES), NEW_FILES)
         self.github.fetch.assert_called_once_with(ad.RAW + f"/{NEW_SHA}/support/psa_support/bot.py", 3)
         self.github.fetch.return_value = b"bad"
         with self.assertRaisesRegex(ad.DeployError, "contents did not match"):
-            self.github.package(NEW_SHA, installed, OLD_FILES)
+            self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
 
     def test_unsupported_git_entries_and_sizes_fail_before_download(self):
         for name, mutation in (
@@ -110,7 +118,7 @@ class GitHubTests(unittest.TestCase):
                 installed, data = self.package_fixture()
                 data["3" * 40][name] = {**data["3" * 40]["bot.py"], **mutation}
                 with self.assertRaises(ad.DeployError):
-                    self.github.package(NEW_SHA, installed, OLD_FILES)
+                    self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
                 self.github.fetch.assert_not_called()
 
     def test_lock_schema_and_installer_changes_require_operator(self):
@@ -120,7 +128,7 @@ class GitHubTests(unittest.TestCase):
                 installed, data = self.package_fixture()
                 data[tree_sha * 40][name]["sha"] = "f" * 40
                 with self.assertRaisesRegex(ad.OperatorAction, name):
-                    self.github.package(NEW_SHA, installed, OLD_FILES)
+                    self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
                 self.github.fetch.assert_not_called()
 
     def test_changed_workflow_blob_blocks_even_with_successful_run(self):
@@ -130,9 +138,34 @@ class GitHubTests(unittest.TestCase):
         data["5" * 40]["python-tests.yml"]["sha"] = "f" * 40
         self.assertEqual(self.github.ci_status(NEW_SHA), "passed")
         with self.assertRaisesRegex(ad.OperatorAction, r"\.github/workflows/python-tests\.yml"):
-            self.github.package(NEW_SHA, installed, OLD_FILES)
+            self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
         self.github.api.assert_called_with(f"/git/commits/{NEW_SHA}")
         self.github.fetch.assert_not_called()
+
+    def test_changed_installed_controls_block_before_source_download(self):
+        for path in CONTROL_FILES:
+            with self.subTest(path=path):
+                installed, data = self.package_fixture()
+                entries = data["6" * 40] if path == ad.DROP_IN_SOURCE else data["2" * 40]
+                entries[path.rsplit("/", 1)[-1]]["sha"] = "f" * 40
+                with self.assertRaises(ad.OperatorAction) as error:
+                    self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
+                self.assertIn(path, str(error.exception))
+                self.github.fetch.assert_not_called()
+
+    def test_drop_in_must_be_regular_and_at_exact_tree_path(self):
+        for misplaced in (False, True):
+            with self.subTest(misplaced=misplaced):
+                installed, data = self.package_fixture()
+                drop_in = data["6" * 40]["10-autodeploy.conf"]
+                if misplaced:
+                    del data["2" * 40]["psa-support.service.d"]
+                    data["2" * 40]["10-autodeploy.conf"] = drop_in
+                else:
+                    drop_in["mode"] = "120000"
+                with self.assertRaises(ad.OperatorAction):
+                    self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
+                self.github.fetch.assert_not_called()
 
     def test_truncated_git_tree_is_rejected(self):
         self.github.api.return_value = {"sha": NEW_SHA, "truncated": True, "tree": []}
@@ -143,13 +176,16 @@ class GitHubTests(unittest.TestCase):
 class LocalDeploymentTests(unittest.TestCase):
     def setUp(self):
         with contextlib.ExitStack() as stack:
+            stack.callback(os.umask, os.umask(0o022))
             self.install = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
             self.storage = ad.Storage(self.install / "autodeploy")
             # Unit tests run as the developer locally. Preserve type and mode checks.
             def trust_temp_owner(path, info, kind):
-                ad.require(kind(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022,
+                ad.require(kind(info.st_mode) and info.st_uid == os.getuid()
+                           and (kind is stat.S_ISLNK or not info.st_mode & 0o022),
                            f"unsafe test file {path.name}")
             stack.enter_context(patch.multiple(ad, INSTALL=self.install, trusted=trust_temp_owner))
+            stack.enter_context(patch.object(ad.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid())))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             package = self.install / "psa_support"
             package.mkdir(mode=0o755)
@@ -158,6 +194,12 @@ class LocalDeploymentTests(unittest.TestCase):
             (package / "__pycache__").mkdir(mode=0o755)
             for name in ("requirements.lock", "pyproject.toml"):
                 (self.install / name).write_bytes(b"installed")
+            controls = {}
+            for name, data in CONTROL_FILES.items():
+                controls[name] = self.install / name
+                controls[name].parent.mkdir(exist_ok=True)
+                controls[name].write_bytes(data)
+            stack.enter_context(patch.object(ad, "INSTALLED_CONTROLS", controls))
             self.github, self.runtime = Mock(spec=ad.GitHub), Mock(spec=ad.Runtime)
             self.github.head.return_value = NEW_SHA
             self.github.ci_status.return_value = "passed"
@@ -198,6 +240,49 @@ class LocalDeploymentTests(unittest.TestCase):
         with self.storage.lock(bootstrap=False):
             with self.assertRaises(ad.LockBusy), self.storage.lock(bootstrap=False):
                 self.fail("deployment lock allowed overlap")
+
+    def test_operator_uses_active_release_and_holds_lock_across_exec(self):
+        self.runtime.instance.return_value = ORIGINAL_INSTANCE
+        self.runtime.matches_release.return_value = True
+        arguments = ["1", "--status", "needs_information", "--result-file", "/var/lib/psa-support/result.json"]
+
+        def execve(executable, argv, env):
+            self.assertEqual(executable, ad.PYTHON)
+            self.assertEqual(argv, (ad.PYTHON, "-I", "-B", "-c", ad.LAUNCH, str(self.storage.releases / self.old),
+                                    "--config", "/etc/psa-support.json", "update", *arguments))
+            self.assertEqual(env, ad.CLEAN_ENV)
+            with self.assertRaises(ad.LockBusy), self.storage.lock():
+                self.fail("exclusive deploy started during an operator command")
+
+        with patch.object(ad.os, "geteuid", return_value=1001), \
+                patch.object(ad.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1001)), \
+                patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "unused", "PYTHONPATH": "/untrusted"}, clear=True), \
+                patch.object(ad.os, "execve", side_effect=execve) as launch:
+            ad.operator_cli(self.storage, self.runtime, "update", arguments)
+            launch.assert_called_once()
+        self.runtime.matches_release.assert_called_once_with(ORIGINAL_INSTANCE, self.old, legacy=True)
+
+    def test_operator_refuses_root_or_mismatched_bot_invocation(self):
+        self.runtime.instance.return_value = ORIGINAL_INSTANCE
+        self.runtime.matches_release.return_value = False
+        with patch.object(ad.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1001)), \
+                patch.object(ad.os, "execve") as launch:
+            for uid, expected in ((0, "must run as psa-support"), (1002, "must run as psa-support"),
+                                  (1001, "does not match the release pointer")):
+                with self.subTest(uid=uid), patch.object(ad.os, "geteuid", return_value=uid), \
+                        self.assertRaisesRegex(ad.DeployError, expected):
+                    ad.operator_cli(self.storage, self.runtime, "tickets", [])
+            launch.assert_not_called()
+
+    def test_installed_control_must_be_a_regular_file(self):
+        control = ad.INSTALLED_CONTROLS["psa-support-autodeploy.timer"]
+        control.unlink()
+        control.symlink_to(ad.INSTALLED_CONTROLS["psa-support-autodeploy.service"])
+        self.assertEqual(self.deploy.run(self.state, False), 1)
+        self.assertEqual(self.storage.load()["status"], "operator_required")
+        self.assertIn("timer installed control is missing or unsafe", self.storage.load()["detail"])
+        self.github.package.assert_not_called()
+        self.runtime.restart.assert_not_called()
 
     def test_no_ci_does_not_stage_or_restart(self):
         self.github.ci_status.return_value = "pending"
