@@ -1,0 +1,11 @@
+{
+  "screen.psapixelmonfieldvisuals.title": "Field Pokémon visuals",
+  "screen.psapixelmonfieldvisuals.animation": "Field animation: %s",
+  "screen.psapixelmonfieldvisuals.shadows": "Field shadows: %s",
+  "screen.psapixelmonfieldvisuals.on": "On",
+  "screen.psapixelmonfieldvisuals.off": "Off",
+  "screen.psapixelmonfieldvisuals.battle_note": "Always on in battle/spectate",
+  "screen.psapixelmonfieldvisuals.done": "Done",
+  "screen.psapixelmonfieldvisuals.read_error": "Could not read settings",
+  "screen.psapixelmonfieldvisuals.write_error": "Could not save settings"
+}
