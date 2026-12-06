@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="psa_item_lock"
+version="1.0.0"
+displayName="PSA Item Lock"
+description="Server-side item lock and voluntary drop protection."
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.psa_item_lock]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.20,48)"
+ordering="NONE"
+side="SERVER"
+[[dependencies.psa_item_lock]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="SERVER"
