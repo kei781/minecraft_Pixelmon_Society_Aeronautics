@@ -239,6 +239,8 @@ class GitHub:
         except DeployError:
             raise OperatorAction(f"{DROP_IN_SOURCE} changed and requires operator action") from None
         drop_ins = self.tree(drop_in_tree)
+        if set(drop_ins) != {DROP_IN_SOURCE.rsplit("/", 1)[-1]}:
+            raise OperatorAction(f"{UNIT}.d entries changed and require operator action")
         for path, data in controls.items():
             entries = drop_ins if path == DROP_IN_SOURCE else deploy
             if not self.same_blob(entries, path.rsplit("/", 1)[-1], blob_id(data)):
@@ -684,8 +686,9 @@ def operator_cli(storage, runtime, action, args):
         digest = storage.pointer()
         storage.files(digest)
         instance = runtime.instance()
-        require(instance and runtime.matches_release(instance, digest, legacy=True)
-                and runtime.instance() == instance, "running support invocation does not match the release pointer")
+        if instance is not None:
+            require(runtime.matches_release(instance, digest, legacy=True) and runtime.instance() == instance,
+                    "running support invocation does not match the release pointer")
         environment = CLEAN_ENV.copy()
         if action == "check" and "DISCORD_BOT_TOKEN" in os.environ:
             environment["DISCORD_BOT_TOKEN"] = os.environ["DISCORD_BOT_TOKEN"]

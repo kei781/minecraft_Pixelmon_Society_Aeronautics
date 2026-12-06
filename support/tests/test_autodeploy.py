@@ -167,6 +167,14 @@ class GitHubTests(unittest.TestCase):
                     self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
                 self.github.fetch.assert_not_called()
 
+    def test_extra_drop_in_blocks_before_source_download(self):
+        installed, data = self.package_fixture()
+        drop_ins = data["6" * 40]
+        drop_ins["20-extra.conf"] = {**drop_ins["10-autodeploy.conf"], "sha": ad.blob_id(b"x"), "size": 1}
+        with self.assertRaisesRegex(ad.OperatorAction, r"psa-support\.service\.d entries changed"):
+            self.github.package(NEW_SHA, installed, CONTROL_FILES, OLD_FILES)
+        self.github.fetch.assert_not_called()
+
     def test_truncated_git_tree_is_rejected(self):
         self.github.api.return_value = {"sha": NEW_SHA, "truncated": True, "tree": []}
         with self.assertRaisesRegex(ad.DeployError, "incomplete"):
@@ -246,22 +254,46 @@ class LocalDeploymentTests(unittest.TestCase):
         self.runtime.instance.return_value = ORIGINAL_INSTANCE
         self.runtime.matches_release.return_value = True
         arguments = ["1", "--status", "needs_information", "--result-file", "/var/lib/psa-support/result.json"]
+        lock = self.storage.lock
+        shared_fd = None
+
+        @contextlib.contextmanager
+        def capture_shared_lock(*, shared):
+            nonlocal shared_fd
+            self.assertTrue(shared)
+            with lock(shared=shared) as fd:
+                shared_fd = fd
+                yield fd
 
         def execve(executable, argv, env):
             self.assertEqual(executable, ad.PYTHON)
             self.assertEqual(argv, (ad.PYTHON, "-I", "-B", "-c", ad.LAUNCH, str(self.storage.releases / self.old),
                                     "--config", "/etc/psa-support.json", "update", *arguments))
             self.assertEqual(env, ad.CLEAN_ENV)
-            with self.assertRaises(ad.LockBusy), self.storage.lock():
+            self.assertIsNotNone(shared_fd)
+            self.assertTrue(os.get_inheritable(shared_fd))
+            with self.assertRaises(ad.LockBusy), lock():
                 self.fail("exclusive deploy started during an operator command")
 
         with patch.object(ad.os, "geteuid", return_value=1001), \
                 patch.object(ad.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1001)), \
                 patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "unused", "PYTHONPATH": "/untrusted"}, clear=True), \
+                patch.object(self.storage, "lock", capture_shared_lock), \
                 patch.object(ad.os, "execve", side_effect=execve) as launch:
             ad.operator_cli(self.storage, self.runtime, "update", arguments)
             launch.assert_called_once()
         self.runtime.matches_release.assert_called_once_with(ORIGINAL_INSTANCE, self.old, legacy=True)
+
+    def test_operator_uses_validated_current_release_when_bot_is_stopped(self):
+        self.runtime.instance.return_value = None
+        with patch.object(ad.os, "geteuid", return_value=1001), \
+                patch.object(ad.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1001)), \
+                patch.dict(os.environ, {}, clear=True), patch.object(ad.os, "execve") as launch:
+            ad.operator_cli(self.storage, self.runtime, "check", [])
+        launch.assert_called_once_with(
+            ad.PYTHON, (ad.PYTHON, "-I", "-B", "-c", ad.LAUNCH, str(self.storage.releases / self.old),
+                        "--config", "/etc/psa-support.json", "check"), ad.CLEAN_ENV)
+        self.runtime.matches_release.assert_not_called()
 
     def test_operator_refuses_root_or_mismatched_bot_invocation(self):
         self.runtime.instance.return_value = ORIGINAL_INSTANCE
