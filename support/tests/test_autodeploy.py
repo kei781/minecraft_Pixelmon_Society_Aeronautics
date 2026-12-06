@@ -239,6 +239,42 @@ class LocalDeploymentTests(unittest.TestCase):
         with self.assertRaises(ad.DeployError):
             ad.read_package(package, installed=True)
 
+    def test_legacy_match_ignores_safe_appledouble_sidecar_without_reading_it(self):
+        package = self.install / "psa_support"
+        sidecar = package / "._bot.py"
+        sidecar.write_bytes(b"metadata")
+        startup_us = package.stat().st_ctime_ns // 1000 + 1
+        with patch.object(ad, "command", return_value=subprocess.CompletedProcess([], 0, f"t {startup_us}\n")), \
+                patch.object(ad, "regular", wraps=ad.regular) as read_file:
+            self.assertTrue(ad.Runtime().legacy_matches(self.old))
+        self.assertEqual({args.args[0] for args in read_file.call_args_list},
+                         {package / name for name in OLD_FILES})
+        self.assertEqual(sidecar.read_bytes(), b"metadata")
+
+    def test_legacy_rejects_orphan_symlink_and_writable_appledouble_sidecars(self):
+        package = self.install / "psa_support"
+        orphan = package / "._missing.py"
+        orphan.write_bytes(b"metadata")
+        with self.assertRaisesRegex(ad.DeployError, "unmatched AppleDouble sidecar"):
+            ad.read_package(package, installed=True)
+        orphan.unlink()
+        sidecar = package / "._bot.py"
+        sidecar.symlink_to(package / "bot.py")
+        with self.assertRaises(ad.DeployError):
+            ad.read_package(package, installed=True)
+        sidecar.unlink()
+        sidecar.write_bytes(b"metadata")
+        sidecar.chmod(0o664)
+        with self.assertRaises(ad.DeployError):
+            ad.read_package(package, installed=True)
+
+    def test_nonlegacy_package_rejects_appledouble_sidecar(self):
+        package = self.install / "psa_support"
+        (package / "__pycache__").rmdir()
+        (package / "._bot.py").write_bytes(b"metadata")
+        with self.assertRaisesRegex(ad.DeployError, "unsupported support package layout"):
+            ad.read_package(package)
+
     def test_pointer_rejects_escape(self):
         self.storage.current.unlink()
         self.storage.current.symlink_to("../../somewhere")
