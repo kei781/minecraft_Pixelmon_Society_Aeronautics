@@ -44,6 +44,16 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config(guild_id=111,channel_id=222,model='REPLACE_MODEL',database='a',knowledge='b')
 
+    def test_codex_paths_are_preserved_and_unknown_settings_rejected(self):
+        old = {**self.cfg.model_dump(), 'codex_bin':'/opt/psa-support/bin/codex',
+               'codex_home':'/var/lib/psa-support/codex-auth'}
+        loaded = Config.model_validate(old)
+        self.assertEqual(loaded.model, self.cfg.model)
+        self.assertEqual(loaded.codex_bin, Path(old['codex_bin']))
+        self.assertEqual(loaded.codex_home, Path(old['codex_home']))
+        with self.assertRaises(ValueError):
+            Config.model_validate({**old, 'unknown_setting':True})
+
     def test_restart_preserves_ticket_and_outbox(self):
         self.assertEqual(self.store.reserve(self.cfg,'1','u','배틀 멈춤',1000),'accepted')
         ticket=self.store.finish('1',decision(),'s1',[])

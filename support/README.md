@@ -9,8 +9,9 @@
 - 서버 ID + 채널 ID를 AI 호출·내용 읽기·저장 전에 비교한다. DM, 다른 채널, 하위 스레드,
   다른 봇과 웹훅은 처리하지 않는다. Discord 역할도 해당 채널에만 View/Send/Read History를 허용한다.
 - 게임 서버 명령, SSH, RCON, 아이템/포켓몬 지급, 순간이동, 인벤토리 수정 도구는 없다.
-  Codex의 셸·브라우저·앱·플러그인·하위 에이전트 도구를 끄고 read-only 샌드박스로 실행한다.
-  모델 출력에 도구 동작이 나타나면 답변을 거부하며, 응답은 구조화된 답변/분류 데이터로만 소비한다.
+  공식 Codex CLI 0.164.0을 ChatGPT 구독 로그인으로 호출한다. API 키 인증과 다른 공급자로의 자동 전환은 없다.
+  셸·브라우저·앱·플러그인·하위 에이전트·웹 검색을 비활성화하고 읽기 전용 샌드박스를 사용한다.
+  도구 호출이 응답에 나타나면 답변을 거부하며, JSON 스키마로 검증한 답변/분류 데이터만 소비한다.
 - 배포 서비스는 별도 Linux 계정으로 실행하고 `/home` 접근을 차단한다. Minecraft 프로세스와
   별도 서비스다. 야간 작업은 운영자가 제어하는 Codex 작업이며 Discord 봇에 개발 권한을 주지 않는다.
 - 사용자 보고만으로 확정 버그라 하지 않는다. `suspected_bug`는 재현/조사 대기다.
@@ -22,8 +23,8 @@
   기존 티켓에 연결하고 최신 운영자 질문을 문맥에 포함한다. 다른 사람의 티켓에는 자동 연결하지 않는다.
   티켓에 연결된 문의는 보존한다. `/새문의` 명령이나 첨부 이미지 분석은 아직 제공하지 않는다.
 - 입력 3,000자, 기본 동시 2건, 유저당 20초 간격, 한국 날짜 기준 하루 200건이다.
-  각 문의는 로컬 검색과 답변 Codex 호출 1회이며 일시적인 시간 초과에는 1회 재시도한다. ChatGPT 구독의 Codex 사용량을 개인 작업과 공유한다.
-  API 키나 별도 API 과금 경로는 사용하지 않는다. 로그인/사용량 제한 시 오류를 안내하며 유료 API로 전환하지 않는다.
+  각 문의는 로컬 검색과 Codex 추론 1회이며 일시적인 시간 초과에는 1회 재시도한다.
+  ChatGPT 구독의 Codex 사용 한도를 사용한다. 한도/인증 오류 시 실패로 보관하며 유료 API로 전환하지 않는다.
 - 전송 대기 답변은 DB에 저장하고 재시작 후 재전송한다. Discord 전송 성공 직후 DB 기록 전에
   프로세스가 종료되면 동일 답변이 중복될 수 있다. 티켓은 메시지 ID로 중복 생성하지 않는다.
 - 처리 중 재시작하거나 응답 시간이 초과된 문의는 실패 안내를 전송 대기열에 넣는다. 자동으로 재처리하지 않으며
@@ -44,41 +45,56 @@ uv sync --frozen
 uv run psa-support snapshot --server /path/to/active/server --notes knowledge --output state/knowledge.json
 cp config.example.json config.json
 # config.json: 서버/채널 ID, 모델과 파일 경로를 설정한다.
-# DISCORD_BOT_TOKEN만 비공개 환경변수로 제공한다. Codex는 ChatGPT로 로그인한다.
+# DISCORD_BOT_TOKEN만 비공개 환경변수로 제공하고 봇 전용 Codex 로그인을 완료한다.
 uv run psa-support --config config.json check
 uv run psa-support --config config.json run
 ```
 
-운영 문의 모델은 `gpt-6.1-sol`, 추론 수준은 `xhigh`다. 최종 답변에 이 추론 수준을 사용한다.
-ChatGPT 구독에서 사용 가능한 Codex 모델로 설정 가능하다.
-공식 Codex CLI 0.164.0과 같은 릴리스의 code-mode 호스트를 해시 검증해 설치한다.
-일부 모델은 코드 모드 기반의 전송을 요구하므로 호스트가 필요하다. 셸 등 동작 도구 제한과
-read-only 샌드박스는 유지하며, 도구 이벤트가 있으면 답변을 거부한다. `codex login --device-auth`로 직접 로그인한다.
-OAuth 토큰을 앱 코드가 읽거나 API에 대신 전달하지 않는다. Codex가 로그인 갱신을 관리한다.
-`codex_home`은 봇 전용 `/var/lib/psa-support/codex-auth`이며 다른 사용자의 인증 파일을 복사하지 않는다.
-운영 비밀 값은 `/etc/psa-support.env`에 root 소유 0600으로 저장한다.
-`config.json`, `.env`, `state/`, DB와 실제 서버 스냅샷은 Git에 넣지 않는다.
+운영 문의 모델은 `gpt-6.1-sol`이며 reasoning effort는 `medium`이다.
+답변 실행은 환경변수를 허용 목록으로 새로 만들어 Discord 토큰, API 키, SSH 에이전트를 전달하지 않는다.
+인증은 봇 전용 `codex_home`에 보관하며 개인 Codex 설정·프로젝트 지침을 답변에 로드하지 않는다.
+`config.json`, `.env`, `state/`, 인증 캐시, DB와 실제 서버 스냅샷은 Git에 넣지 않는다.
 
 ## N100 설치
 
-`deploy/install.sh`는 봇 코드, 고정 의존성과 서비스 정의를 설치한다. 실행하거나 자동 시작을 활성화하지 않는다.
+`deploy/install.sh`는 봇 코드, 고정 의존성, 서비스 정의를 설치하고 `/opt/psa-support/bin`과
+봇 전용 인증 디렉터리 `/var/lib/psa-support/codex-auth`를 준비한다. 공식 Linux x64 릴리스의
+Codex CLI 0.164.0과 같은 릴리스의 `codex-code-mode-host`를 SHA-256으로 검증해 설치한다.
+일부 모델은 코드 모드 기반 전송에 호스트가 필요하다. 설치 후 서비스 시작과 활성화는 운영자가 진행한다.
 루트로 기존 설치를 교체하기 전에 실행 중인 서비스는 중지해야 한다. 게임 서버는 건드리지 않는다.
 설정 `/etc/psa-support.json`의 database는 `/var/lib/psa-support/support.db`, knowledge는
 `/opt/psa-support/knowledge.json`으로 설정한다. JSON 파일은 root:psa-support 0640이다.
 관리자가 생성한 스냅샷을 `/opt/psa-support/knowledge.json`에 root:psa-support 0640으로 설치한다.
-환경 파일에 `DISCORD_BOT_TOKEN=...` 한 줄을 넣고 root:root 0600으로 저장한다.
-ChatGPT 로그인은 다음 명령에서 표시한 기기 인증 화면으로 완료한다.
+환경 파일에 `DISCORD_BOT_TOKEN=...`만 넣고 root:root 0600으로 저장한다.
+설치 후 `psa-support` 계정으로 기기 코드 로그인을 완료한다. 인증 캐시를 채팅·Git·리뷰 자료에 넣지 않는다.
 
 ```sh
-sudo -u psa-support env CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login --device-auth
+sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
+  CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login --device-auth
+sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-auth \
+  CODEX_HOME=/var/lib/psa-support/codex-auth /opt/psa-support/bin/codex login status
 ```
+
+`Logged in using ChatGPT`를 확인한다. Mistral에서 전환할 때는 기존 코드·설정·SQLite DB를
+비공개 백업한 뒤 `model`, `codex_bin`, `codex_home`만 변경한다. 채널 ID, 제한,
+문의·티켓·재시도 기록과 자료 스냅샷은 유지한다. 봇 서비스만 재시작하고 Minecraft는 재시작하지 않는다.
 
 Discord 새 전용 봇을 생성하고 초대할 때 Administrator 권한은 주지 않는다.
 @everyone 기본 권한이 상속되므로 봇 역할의 권한 0만으로는 채널이 차단되지 않는다.
 다른 모든 카테고리/채널에 봇 멤버의 View Channel 거부를 설정하고, 지정 채널만 별도로
 View Channel, Send Messages, Read Message History를 허용한다. 새 카테고리/채널 생성 시에도
 차단을 확인한다. 코드의 정확한 ID 허용 목록은 Discord 권한 변경과 관계없이 유지된다.
-Message Content Intent를 켠다. 서버/채널 ID를 입력하고 `check` 및 실제 채널 확인을 마친 뒤:
+Message Content Intent를 켠다. 서버/채널 ID를 입력한 뒤 운영 서비스와 같은 `psa-support` 계정과
+환경 파일로 준비 상태를 확인한다. `check`는 버전, 로그인 또는 작업 디렉터리 검사에 실패하면
+종료 코드 1을 반환한다. 작업 디렉터리는 문의 처리 시 생성한다.
+
+```sh
+sudo systemd-run --wait --pipe --collect --uid=psa-support --gid=psa-support \
+  --property=WorkingDirectory=/opt/psa-support --property=EnvironmentFile=/etc/psa-support.env \
+  /opt/psa-support/.venv/bin/psa-support --config /etc/psa-support.json check
+```
+
+준비 상태와 실제 채널 확인을 마친 뒤 서비스를 활성화하고 시작한다.
 
 ```sh
 sudo systemctl enable --now psa-support
@@ -104,11 +120,11 @@ sudo -u psa-support /opt/psa-support/.venv/bin/psa-support --config /etc/psa-sup
 ```
 
 `resolved`는 실제 검증 및 필요한 운영 반영을 완료했을 때만 사용한다. 수정안만 준비된 경우 `investigating`으로 유지한다.
-결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이 없으면 시작하지 않으며, Codex 로그인이 없으면 문의 처리가 실패한다.
+결과의 summary만 Discord로 전송하고 evidence는 DB에 보관한다. 봇 토큰이 없으면 시작하지 않으며, 실행 전 CLI 고정 버전과 ChatGPT 로그인을 검사한다. 오류 시 답변 성공으로 처리하지 않는다.
 `summary`는 Discord UTF-16 기준 1,400자 이내다. 같은 티켓의 신고자별 원 보고에 답장하고,
 그 답장 대상만 알림을 허용한다. `tickets` 출력은 원문·접수 시각·보고자 ID도 포함하며 원문은
 신뢰할 수 없는 사용자 자료로 표시한다. 감사 인사나 보상 요청은 열린 티켓을 다시 열지 않는다.
-실제 Discord/Codex 연결 전에는 로컬 단위 검증을 운영 성공으로 표현하지 않는다.
+실제 Discord/ChatGPT 연결 전에는 로컬 단위 검증을 운영 성공으로 표현하지 않는다.
 
 ## 검증
 
@@ -118,4 +134,4 @@ uv run python -m unittest discover -s tests -v
 
 채널/DM 필터, 잘못된 설정 차단, 재시작 시 티켓/전송 대기 보존, 버전별 중복 접수,
 사용자별 문맥 분리, 입력/동시성 제한, 증거 없는 해결 처리 차단, 잘못된 AI 출처 거부를 검증한다.
-모의 AI/Discord 테스트는 실제 Codex 응답 품질이나 Discord 수신 검증을 대신하지 않는다.
+모의 AI/Discord 테스트는 실제 ChatGPT 응답 품질이나 Discord 수신 검증을 대신하지 않는다.
