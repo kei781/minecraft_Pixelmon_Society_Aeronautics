@@ -8,5 +8,11 @@
   "knowledge": "state/knowledge.json",
   "daily_request_limit": 200,
   "user_cooldown_seconds": 20,
-  "max_parallel_requests": 1
+  "max_parallel_requests": 1,
+  "fallback": {
+    "base_url": "http://100.101.146.19:8741/v1",
+    "model": "qwen4-35b-a3b",
+    "api_key_env": "PSA_QWEN4_API_KEY",
+    "timeout_s": 90
+  }
 }

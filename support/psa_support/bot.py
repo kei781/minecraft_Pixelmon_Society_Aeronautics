@@ -10,6 +10,7 @@ from .config import Config
 from .knowledge import Knowledge
 from .store import Store
 from .codex_client import CodexClient
+from .fallback_client import with_fallback
 
 log = logging.getLogger("psa_support")
 
@@ -25,8 +26,8 @@ class SupportBot(discord.Client):
         self.knowledge = Knowledge(config.knowledge)
         self.store = Store(config.database)
         self.store.bind(config)
-        self.advisor = advisor or Advisor(config.model, self.knowledge, CodexClient(
-            config.codex_bin, config.codex_home, config.database.parent/'codex-work'))
+        self.advisor = advisor or Advisor(config.model, self.knowledge, with_fallback(CodexClient(
+            config.codex_bin, config.codex_home, config.database.parent/'codex-work'), config.fallback))
         self.delivery_lock = asyncio.Lock()
 
     async def setup_hook(self):

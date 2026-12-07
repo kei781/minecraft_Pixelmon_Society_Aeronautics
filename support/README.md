@@ -79,6 +79,15 @@ sudo -u psa-support env -i PATH=/usr/bin:/bin HOME=/var/lib/psa-support/codex-au
 비공개 백업한 뒤 `model`, `codex_bin`, `codex_home`만 변경한다. 채널 ID, 제한,
 문의·티켓·재시도 기록과 자료 스냅샷은 유지한다. 봇 서비스만 재시작하고 Minecraft는 재시작하지 않는다.
 
+### 선택 폴백 (OpenAI 호환 엔드포인트)
+
+설정에 `fallback` 블록(`base_url`, `model`, `api_key_env`, `timeout_s`)을 넣으면 Codex 호출이
+오류·타임아웃·한도 초과로 실패할 때 한 번만 `<base_url>/chat/completions`로 재시도한다.
+키는 설정이 아니라 `api_key_env`가 가리키는 환경 변수(예: `/etc/psa-support.env`의
+`PSA_QWEN4_API_KEY`)에서만 읽는다. 블록이 없거나 환경 변수가 비어 있으면 폴백은 꺼지고
+기존 동작이 그대로다. 폴백은 자체 `model`을 쓰며 답변 검증(출처·링크·경로 검사)은 동일하게 적용된다.
+예시는 `config.example.json`을 본다. 키를 로그·Git·채팅에 남기지 않는다.
+
 Discord 새 전용 봇을 생성하고 초대할 때 Administrator 권한은 주지 않는다.
 @everyone 기본 권한이 상속되므로 봇 역할의 권한 0만으로는 채널이 차단되지 않는다.
 다른 모든 카테고리/채널에 봇 멤버의 View Channel 거부를 설정하고, 지정 채널만 별도로
