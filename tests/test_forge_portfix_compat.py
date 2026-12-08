@@ -49,7 +49,8 @@ class PortRepairOverlayTest(unittest.TestCase):
     def write_zip(path, files):
         with zipfile.ZipFile(path, "w") as archive:
             for name, data in files.items():
-                archive.writestr(name, data)
+                entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                archive.writestr(entry, data)
 
     def save_pins(self):
         self.manifest.write_text(json.dumps(self.pins))
