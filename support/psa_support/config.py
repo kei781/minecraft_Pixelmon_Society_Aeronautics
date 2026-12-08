@@ -4,6 +4,14 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class FallbackConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str = Field(pattern=r"^https?://\S+$")
+    model: str = Field(min_length=1)
+    api_key_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    timeout_s: int = Field(default=90, ge=1, le=300)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
     guild_id: int = Field(gt=0)
@@ -16,6 +24,7 @@ class Config(BaseModel):
     daily_request_limit: int = Field(default=200, ge=1, le=10000)
     user_cooldown_seconds: int = Field(default=20, ge=1, le=3600)
     max_parallel_requests: int = Field(default=2, ge=1, le=4)
+    fallback: FallbackConfig | None = None
 
     @field_validator("model")
     @classmethod
